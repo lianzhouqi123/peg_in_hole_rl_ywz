@@ -21,14 +21,14 @@ class TwoArm:
         self.geoms = [self.mjcf_root.find("geom", name) for name in geom_name]
         eef_site_name = ["end_effector_left" "end_effector_right"]
         self.eef_site = [self.mjcf_root.find("site", name) for name in eef_site_name]
-        # self.actuator_names = [
-        #     "act_joint1_left", "act_joint2_left", "act_joint3_left", "act_joint4_left", "act_joint5_left",
-        #     "act_joint6_left",
-        #     "act_joint1_right", "act_joint2_right", "act_joint3_right", "act_joint4_right", "act_joint5_right",
-        #     "act_joint6_right"
-        # ]
+        self.actuator_names = [
+            "act_joint1_left", "act_joint2_left", "act_joint3_left", "act_joint4_left", "act_joint5_left",
+            "act_joint6_left",
+            "act_joint1_right", "act_joint2_right", "act_joint3_right", "act_joint4_right", "act_joint5_right",
+            "act_joint6_right"
+        ]
         # self.actuators = [self.mjcf_root.find("actuator", name=name) for name in self.actuator_names]
-        self.actuators = self.mjcf_root.find_all("actuator")
+        # self.actuators = self.mjcf_root.find_all("actuator")
 
     def get_eef_pose(self, physics):
         ee_poses = []

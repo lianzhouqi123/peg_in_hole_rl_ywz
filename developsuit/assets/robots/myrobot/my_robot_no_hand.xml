@@ -140,23 +140,23 @@
     </body>
   </worldbody>
 
-  <!-- ========== ACTUATORS (position servos) ========== -->
-  <actuator>
-    <!-- Left arm: joint1_left ~ joint6_left -->
-    <position name="act_joint1_left" joint="joint1_left" kp="200" ctrlrange="-3.1 3.1"/>
-    <position name="act_joint2_left" joint="joint2_left" kp="200" ctrlrange="-2.268 2.268"/>
-    <position name="act_joint3_left" joint="joint3_left" kp="200" ctrlrange="-2.355 2.355"/>
-    <position name="act_joint4_left" joint="joint4_left" kp="150" ctrlrange="-3.1 3.1"/>
-    <position name="act_joint5_left" joint="joint5_left" kp="120" ctrlrange="-2.233 2.233"/>
-    <position name="act_joint6_left" joint="joint6_left" kp="80"  ctrlrange="-6.28 6.28"/>
+   ========== ACTUATORS (position servos) ==========
+<!--  <actuator>-->
+<!--&lt;!&ndash;     Left arm: joint1_left ~ joint6_left&ndash;&gt;-->
+<!--    <position name="act_joint1_left" joint="joint1_left" kp="200" dampratio="1" ctrlrange="-3.1 3.1" forcerange="-60 60"/>-->
+<!--    <position name="act_joint2_left" joint="joint2_left" kp="200" dampratio="1" ctrlrange="-2.268 2.268" forcerange="-60 60"/>-->
+<!--    <position name="act_joint3_left" joint="joint3_left" kp="100" dampratio="1" ctrlrange="-2.355 2.355" forcerange="-60 60"/>-->
+<!--    <position name="act_joint4_left" joint="joint4_left" kp="150" dampratio="1" ctrlrange="-3.1 3.1" forcerange="-60 60"/>-->
+<!--    <position name="act_joint5_left" joint="joint5_left" kp="120" dampratio="1" ctrlrange="-2.233 2.233" forcerange="-60 60"/>-->
+<!--    <position name="act_joint6_left" joint="joint6_left" kp="80" dampratio="1" ctrlrange="-6.28 6.28" forcerange="-60 60"/>-->
 
-    <!-- Right arm: joint1_right ~ joint6_right -->
-    <position name="act_joint1_right" joint="joint1_right" kp="200" ctrlrange="-3.1 3.1"/>
-    <position name="act_joint2_right" joint="joint2_right" kp="200" ctrlrange="-2.268 2.268"/>
-    <position name="act_joint3_right" joint="joint3_right" kp="200" ctrlrange="-2.355 2.355"/>
-    <position name="act_joint4_right" joint="joint4_right" kp="150" ctrlrange="-3.1 3.1"/>
-    <position name="act_joint5_right" joint="joint5_right" kp="120" ctrlrange="-2.233 2.233"/>
-    <position name="act_joint6_right" joint="joint6_right" kp="80"  ctrlrange="-6.28 6.28"/>
-  </actuator>
+<!--    &lt;!&ndash; Right arm: joint1_right ~ joint6_right &ndash;&gt;-->
+<!--    <position name="act_joint1_right" joint="joint1_right" kp="200" dampratio="1" ctrlrange="-3.1 3.1" forcerange="-60 60"/>-->
+<!--    <position name="act_joint2_right" joint="joint2_right" kp="200" dampratio="1" ctrlrange="-2.268 2.268" forcerange="-60 60"/>-->
+<!--    <position name="act_joint3_right" joint="joint3_right" kp="100" dampratio="1" ctrlrange="-2.355 2.355" forcerange="-60 60"/>-->
+<!--    <position name="act_joint4_right" joint="joint4_right" kp="150" dampratio="1" ctrlrange="-3.1 3.1" forcerange="-60 60"/>-->
+<!--    <position name="act_joint5_right" joint="joint5_right" kp="120" dampratio="1" ctrlrange="-2.233 2.233" forcerange="-60 60"/>-->
+<!--    <position name="act_joint6_right" joint="joint6_right" kp="80" dampratio="1" ctrlrange="-6.28 6.28" forcerange="-60 60"/>-->
+<!--  </actuator>-->
 
 </mujoco>

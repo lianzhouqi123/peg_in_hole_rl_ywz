@@ -15,13 +15,13 @@ class TwoArm_Env:
         # 整合关节
         self.joints = self.arm.joints
         self.geoms = self.arm.geoms
-        self.actuators = self.arm.actuators
+        # self.actuators = self.arm.actuators
         self.num_joints = len(self.joints)
-        self.num_actuators = len(self.actuators)
+        # self.num_actuators = len(self.actuators)
 
         self.physics = None
         self._timestep = None
-        # self.arm_controller = None
+        self.arm_controller = None
         self._bound_actuators = None  # 新增：绑定后的actuator控制对象
 
         # 控制给入标志
@@ -30,16 +30,16 @@ class TwoArm_Env:
     def create_controller(self, physics):
         self.physics = physics
         # 车控制器
-        # self.arm_controller = Arm_Controller(
-        #     physics=self.physics,
-        #     joints=self.joints,
-        #     min_effort=-150.0,
-        #     max_effort=150.0,
-        #     kp=650,
-        #     damping_ratio=0.32,
-        #     mm=1,
-        # )
-        self._bound_actuators = self.physics.bind(self.actuators)
+        self.arm_controller = Arm_Controller(
+            physics=self.physics,
+            joints=self.joints,
+            min_effort=-150.0,
+            max_effort=150.0,
+            kp=6500,
+            damping_ratio=0.32,
+            mm=1,
+        )
+        # self._bound_actuators = self.physics.bind(self.actuators)
         self._timestep = self.physics.model.opt.timestep
 
     # 初始化环境
@@ -54,23 +54,23 @@ class TwoArm_Env:
         # 初始化控制标志
         self.arm_control_flag = False
 
-    # def ctrl(self, joint_arm_step=None, joint_arm=None, max_arm_sec=None):
-    #     # 关节角控制，step值为单步控制量，无step为绝对量。
-    #     # 同时给一个物体单步和绝对，则以单步为准。
-    #     if max_arm_sec is None:
-    #         max_arm_sec = np.ones(self.num_joints)
-    #     max_arm_step = (max_arm_sec * self._timestep).reshape([self.num_joints])
-    #     if joint_arm_step is not None:
-    #         self.arm_controller.run(joint_arm_step)
-    #         self.arm_control_flag = True
-    #     else:
-    #         if joint_arm is not None:
-    #             joint_arm_step = joint_arm - self.qpos
-    #             joint_arm_step = np.clip(joint_arm_step, -max_arm_step, max_arm_step)
-    #             self.arm_controller.run(joint_arm_step)
-    #             self.arm_control_flag = True
+    def ctrl(self, joint_arm_step=None, joint_arm=None, max_arm_sec=None):
+        # 关节角控制，step值为单步控制量，无step为绝对量。
+        # 同时给一个物体单步和绝对，则以单步为准。
+        if max_arm_sec is None:
+            max_arm_sec = np.ones(self.num_joints)
+        max_arm_step = (max_arm_sec * self._timestep).reshape([self.num_joints])
+        if joint_arm_step is not None:
+            self.arm_controller.run(joint_arm_step)
+            self.arm_control_flag = True
+        else:
+            if joint_arm is not None:
+                joint_arm_step = joint_arm - self.qpos
+                joint_arm_step = np.clip(joint_arm_step, -max_arm_step, max_arm_step)
+                self.arm_controller.run(joint_arm_step)
+                self.arm_control_flag = True
 
-    def ctrl(self, target_joint_angles=None, max_arm_sec=None):
+    def ctrl_act(self, target_joint_angles=None, max_arm_sec=None):
         """
         改用XML actuator控制，target_joint_angles：目标关节角（12维，左1-左6，右1-右6）
         """

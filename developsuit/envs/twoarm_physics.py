@@ -12,8 +12,10 @@ import math as m
 class TwoArm_Physics:
     def __init__(self, show_mode="no_show"):
         self.show_mode = show_mode
+        g = np.array([0., 0., 0.])
+        g = np.array([0., 0., -9.8])
         # 创建地板
-        self._arena = Arena()
+        self._arena = Arena(g=g)
         self.mjcf_model = self._arena.mjcf_model
 
         # 创建机械臂
@@ -34,7 +36,9 @@ class TwoArm_Physics:
             = None, None, None, None, None, None
         self.physics_create()
 
-        self.arm_vel_max_sec = np.ones([self.arm.num_joints]) * 0.1
+        self.arm_vel_max_sec = np.ones([self.arm.num_joints]) * 1
+        # self.arm_vel_max_sec = np.array([180., 180, 225, 225, 225, 225,
+        #                                  180, 180, 225, 225, 225, 225]) / 180 * m.pi
 
     def physics_create(self):
         # 关闭老的物理模型
@@ -53,10 +57,10 @@ class TwoArm_Physics:
             # self._viewer.cam.distance = 2.75
             # self._viewer.cam.elevation = -35
             # self._viewer.cam.lookat = [0.25, 0.5, 0]
-            self._viewer.cam.distance = 3.75
+            self._viewer.cam.distance = 2.75
             self._viewer.cam.elevation = -25
-            self._viewer.cam.azimuth = 60
-            self._viewer.cam.lookat = [0.25, 0.0, 0.4]
+            self._viewer.cam.azimuth = 70
+            self._viewer.cam.lookat = [0., 0.0, 0.8]
 
         # 控制器
         self.arm.create_controller(self.physics)
@@ -65,8 +69,8 @@ class TwoArm_Physics:
     def init_env(self):
         # 初始末端位置，距中心0.7的正三角形
         # arm_init = np.array([0., 0., 0., -10.0, 0., 0., 0.]) / 180 * m.pi
-        arm_init = np.array([30.0, -70.0, 50.0, -110.0, 40.0, 20.0,
-                             60.0, -70.0, 50.0, -110.0, 40.0, 20.0]) / 180 * m.pi
+        arm_init = np.array([30.0, -70.0, 50.0, -30.0, 40.0, 20.0,
+                             30.0, -70.0, 50.0, -30.0, 40.0, 20.0]) / 180 * m.pi
 
         # 重置物理系统，带入值
         with self.physics.reset_context():
@@ -76,13 +80,21 @@ class TwoArm_Physics:
         self.render()
         pass
 
-    def robots_ctrl(self, joints=None, joint_steps=None):
+    def robots_ctrl_act(self, joints=None, joint_steps=None):
         joints_ = None
         if joint_steps is not None:
             joints_ = self.arm.qpos + joint_steps.reshape([-1])
         if joints is not None:
             joints_ = joints.reshape([-1])
-        self.arm.ctrl(target_joint_angles=joints_, max_arm_sec=self.arm_vel_max_sec)
+        self.arm.ctrl_act(target_joint_angles=joints_, max_arm_sec=self.arm_vel_max_sec)
+
+    def robots_ctrl(self, joints=None, joint_steps=None):
+        joint, joint_step = None, None
+        if joints is not None:
+            joint = joints.reshape([-1])
+        if joint_steps is not None:
+            joint_step = joint_steps.reshape([-1])
+        self.arm.ctrl(joint_arm=joint, joint_arm_step=joint_step, max_arm_sec=self.arm_vel_max_sec)
 
     # 总控，执行物理模型
     def physics_step(self):
