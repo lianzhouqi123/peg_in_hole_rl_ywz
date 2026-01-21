@@ -22,10 +22,10 @@ class Obstacle:
 
     def set_pos(self, physics, pos):
         pos = np.hstack((pos.reshape([-1]), np.array([self.size[-1]])))
-        physics.bind(self.joints).qpos = pos
+        physics.bind(self.joints).arm_qpos = pos
 
     def get_pos(self, physics):
-        return physics.bind(self.joints).qpos
+        return physics.bind(self.joints).arm_qpos
 
     # 障碍物geom
     @property

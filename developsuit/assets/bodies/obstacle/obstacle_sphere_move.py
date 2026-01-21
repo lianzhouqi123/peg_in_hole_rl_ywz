@@ -30,13 +30,13 @@ class Obstacle:
         self.axis.detach()
 
     def set_pos(self, physics, pos):
-        physics.bind(self.joints).qpos[:] = pos
+        physics.bind(self.joints).arm_qpos[:] = pos
 
     def set_vel(self, physics, vel):
         physics.bind(self.joints).qvel[:] = vel
 
     def pos(self, physics):
-        return np.array(physics.bind(self.joints).qpos).reshape([-1])
+        return np.array(physics.bind(self.joints).arm_qpos).reshape([-1])
 
     def vel(self, physics):
         return np.array(physics.bind(self.joints).qvel).reshape([-1])

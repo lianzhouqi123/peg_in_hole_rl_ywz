@@ -22,7 +22,7 @@ class Robot_car2d:
         ahead_marker_frame.pos = np.array([0., 0.05, self.size[1]])
 
     def get_pos(self, physics):
-        return physics.bind(self.joints).qpos
+        return physics.bind(self.joints).arm_qpos
 
     # geom
     @property

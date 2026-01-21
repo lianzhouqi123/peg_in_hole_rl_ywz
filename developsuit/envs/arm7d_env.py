@@ -84,11 +84,11 @@ class Arm7d_Env:
             for i in range(self.num_joints):
                 init_joint[i] = init_joint[i] * 1
 
-        self.physics.bind(self.joints).qpos[:] = init_joint
+        self.physics.bind(self.joints).arm_qpos[:] = init_joint
 
     @property
     def qpos(self):
-        return np.array(self.physics.bind(self.arm.joints).qpos).reshape([-1])
+        return np.array(self.physics.bind(self.arm.joints).arm_qpos).reshape([-1])
 
     @property
     def xpos(self):
