@@ -1,7 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="PiBot_with_stock">
   <compiler angle="radian" meshdir="meshes" balanceinertia="true" />
-  <option cone="elliptic" impratio="100" />
+  <option cone="elliptic" impratio="10" />
+  <size njmax="2000" nconmax="500" />
   <!--  <option iterations="50" tolerance="1e-6" />-->
 
   <asset>

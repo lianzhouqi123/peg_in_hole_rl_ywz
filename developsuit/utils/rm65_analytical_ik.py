@@ -362,6 +362,7 @@ if __name__ == "__main__":
     for k in range(N):
         # 1) sample a random reachable configuration
         q_true = sample_q_within_limits(rng, jlim)
+        # q_true = np.array([0.1, 0.1, 0.1, 0.1, 0.1, 0.1])  # DEBUG: 固定一个测试点，方便调试
 
         # 2) forward kinematics to get target pose
         T = fk_mdh(q_true, a, alpha, d, offset)

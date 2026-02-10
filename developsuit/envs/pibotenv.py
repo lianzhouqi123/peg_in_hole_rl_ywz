@@ -1,4 +1,4 @@
-from developsuit.assets.robots import PiBot
+from developsuit.assets.robots.pibot.pibot_gripper import PiBot
 from developsuit.controllers.pibot_controller import PiBot_Controller
 from developsuit.utils.kine import *
 from developsuit.utils.mujoco_utils import *
@@ -246,36 +246,6 @@ class PiBotEnv:
         # joint_step = np.clip(joint_step, -max_arm_step, max_arm_step)
         self.controller.run(joints.reshape([-1]))
         self.arm_control_flag = True
-
-    # def ctrl_act(self, joints=None, joint_steps=None):
-    #     """
-    #     改用XML actuator控制，target_joint_angles：目标关节角（12维，左1-左6，右1-右6）
-    #     """
-    #     target_joint_angles = None
-    #     if joint_steps is not None:
-    #         target_joint_angles = self.arm_qpos + joint_steps.reshape([-1])
-    #     if joints is not None:
-    #         target_joint_angles = joints.reshape([-1])
-    #     max_arm_step = (self.arm_vel_max_sec * self._timestep).reshape([self.num_joints])
-    #
-    #     # 1. 默认目标：保持当前关节角（若未传入目标关节角）
-    #     if target_joint_angles is None:
-    #         target_joint_angles = self.arm_qpos[:]
-    #
-    #     # 2. 格式校验与裁剪（确保在ctrlrange范围内，避免报错）
-    #     target_joint_angles = np.array(target_joint_angles).reshape([-1])
-    #     if len(target_joint_angles) != self.num_actuators:
-    #         raise ValueError(f"目标关节角长度{len(target_joint_angles)}与actuator数量{self.num_actuators}不匹配")
-    #
-    #     # 3. （可选）速度限制，防止关节角突变（与你原有逻辑一致）
-    #     current_joint_angles = self.arm_qpos
-    #     joint_step = target_joint_angles - current_joint_angles
-    #     # joint_step = np.clip(joint_step, -max_arm_step, max_arm_step)
-    #     final_target = current_joint_angles + joint_step
-    #
-    #     # 4. 核心：设置actuator的ctrl值（发送控制指令）
-    #     self.bound_actuators.ctrl[:] = final_target[:]
-    #     self.arm_control_flag = True
 
     def ctrl_left(self, joints=None):
         joints_ctrl = np.zeros([14])

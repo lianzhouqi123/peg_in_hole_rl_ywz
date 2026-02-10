@@ -2,6 +2,7 @@ from developsuit.envs.pibotenv import PiBotEnv
 from developsuit.utils.transform_utils import *
 import matplotlib.pyplot as plt
 from collections import deque
+import time
 
 
 def grasp_stock():
@@ -35,7 +36,10 @@ def grasp_stock():
     # 移动到毛料上方
     target_x_end = my_env.grasp_pose + np.array([0., 0., 0.08, 0., 0., 0., 0.])
     target_x = my_env.xpose[0].reshape([-1])
+    t_start = time.perf_counter()
+    steps_executed = 0
     for ii in range(step_max1):
+        t_step_start = time.perf_counter()  # 单步开始计时
         if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
             dq_collect.clear()
             break
@@ -66,6 +70,30 @@ def grasp_stock():
         xwrench_list.append(my_env.xwrench_eef_left)
         dq_collect.append(np.linalg.norm(my_env.arm_qvel))
         pass
+
+        # --- 单步帧率监测 ---
+        steps_executed += 1
+        t_step_end = time.perf_counter()
+        # step_fps: 每秒处理多少个 Step (频率)
+        step_fps = 1.0 / (t_step_end - t_step_start)
+        # 实际总吞吐量 (所有环境产生的总步数/秒)
+        total_throughput = step_fps
+
+        if ii % 50 == 0:  # 降低输出频率，避免打印日志本身拖慢仿真
+            print(f"[SubStep {ii}] Step Hz: {step_fps:.1f} | Total FPS (all envs): {total_throughput:.1f}")
+
+    # --- 阶段汇总监测 ---
+    t_end = time.perf_counter()
+    duration = t_end - t_start
+    avg_step_fps = steps_executed / duration
+    avg_throughput = steps_executed / duration
+
+    print("-" * 50)
+    print(f"Move Task Finished in {duration:.2f}s")
+    print(f"Total Steps: {steps_executed} | Envs: {1}")
+    print(f"Average Step Rate: {avg_step_fps:.2f} Hz")
+    print(f"Total Throughput (FPS): {avg_throughput:.2f} frames/sec")
+    print("-" * 50)
 
     # 移动到毛料侧方
     for ii in range(step_max2):
