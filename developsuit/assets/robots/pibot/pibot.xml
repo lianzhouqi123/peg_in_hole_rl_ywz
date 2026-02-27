@@ -292,11 +292,11 @@
   </worldbody>
 
   <equality>
-
-    <connect anchor="-0.01414132741 0.01685297775 0" body1="Left_Support_Link_gripper_left" body2="Left_2_Link_gripper_left" solimp="0.995 0.999 0.0001" solref="0.005 1"/>
-    <connect anchor="-0.01414132741 0.01685297775 0" body1="Right_Support_Link_gripper_left" body2="Right_2_Link_gripper_left" solimp="0.995 0.999 0.0001" solref="0.005 1"/>
-    <!-- Right_1_Joint 模仿 Left_1_Joint (multiplier=-1) -->
-    <joint joint1="Left_1_Joint_gripper_left" joint2="Right_1_Joint_gripper_left" polycoef="0 -1 0 0 0" solimp="0.995 0.999 0.0001" solref="0.005 1"/>
+    <joint joint1="Left_1_Joint_gripper_left" joint2="Left_Support_Joint_gripper_left" polycoef="0 -1 0 0 0" solimp="0.95 0.99 0.001" solref="0.005 1"/>
+    <joint joint1="Left_1_Joint_gripper_left" joint2="Left_2_Joint_gripper_left" polycoef="0 1 0 0 0" solimp="0.95 0.99 0.001" solref="0.005 1"/>
+    <joint joint1="Left_1_Joint_gripper_left" joint2="Right_2_Joint_gripper_left" polycoef="0 -1 0 0 0" solimp="0.95 0.99 0.001" solref="0.005 1"/>
+    <joint joint1="Left_1_Joint_gripper_left" joint2="Right_1_Joint_gripper_left" polycoef="0 -1 0 0 0" solimp="0.95 0.99 0.001" solref="0.005 1"/>
+    <joint joint1="Left_1_Joint_gripper_left" joint2="Right_Support_Joint_gripper_left" polycoef="0 -1 0 0 0" solimp="0.95 0.99 0.001" solref="0.005 1"/>
 
     <!-- Left_Support_Joint 模仿 Left_1_Joint (multiplier=-1) -->
     <joint joint1="Left_1_Joint_gripper_right" joint2="Left_Support_Joint_gripper_right" polycoef="0 -1 0 0 0" solimp="0.95 0.99 0.001" solref="0.005 1"/>

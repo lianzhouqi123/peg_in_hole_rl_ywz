@@ -238,6 +238,7 @@ class PiBotEnv:
             # 初始化控制标志
             self.arm_control_flag = False
 
+        self.physics.step()
         # 显示
         self.render()
 
@@ -491,66 +492,106 @@ class PiBotEnv:
     @property
     def left_gripper_jac_physics(self):
         """
-        获取指定site的6维空间雅可比矩阵（平移+旋转）
-        返回:
-            jacobian: np.ndarray - 6×nv的雅可比矩阵（nv为关节自由度）
-        """
-        body_name = self.arm.gripper_left_body_name[0]
-        # 1. 获取site ID并验证
-        body_id = mujoco.mj_name2id(self.physics.model.ptr, mujoco.mjtObj.mjOBJ_BODY, body_name)
-        site_pos = self.physics.bind(self.arm.gripper_left_site[0]).pos  # 相对body的位置
+        获取指定site的闭环 1D 空间雅可比（开合方向投影）
+        J*dq1 = dx = J1*dq1 + J2*dq2 -> dq1 = -dq2 -> J = J1 - J2
+        J_1d = J * R * [0 0 1]
+        q1: "Left_1_Joint_gripper_left", q2: "Left_Support_Joint_gripper_left"
+        R: site固定系到全局
 
-        # 2. 初始化存储数组（J和J_dot）
+        由于q1和q2不严格相等（mujoco原因），因此和理论值有差别
+        """
+        # 1. 【关键修复】必须获取 Site 真正挂载的 Body ID (即 Left_Support_Link)
+        site_element = self.physics.bind(self.arm.gripper_left_site[0])
+        site_xpos = site_element.xpos
+        body_id = self.physics.model.site_bodyid[site_element.element_id]
+
         nv = self.physics.model.ptr.nv
         jacp = np.zeros((3, nv))
         jacr = np.zeros((3, nv))
 
-        # 3. 计算雅可比矩阵J
-        mujoco.mj_jac(self.physics.model.ptr, self.physics.data.ptr, jacp, jacr, site_pos, body_id)
+        # 传入正确的 body_id 计算完整拓扑雅可比
+        mujoco.mj_jac(self.physics.model.ptr, self.physics.data.ptr, jacp, jacr, site_xpos, body_id)
 
-        left_gripper_joint_ids = self.physics.bind(self.arm.joint_left_grippers).element_id
-        left_gripper_joint_dof_ins = self.physics.model.jnt_dofadr[left_gripper_joint_ids]
-        jac_3d = jacp[:, left_gripper_joint_dof_ins].reshape([-1])
+        # 2. 【关键修复】获取主动关节和支撑关节的索引
+        active_jnt_id = mujoco.mj_name2id(self.physics.model.ptr, mujoco.mjtObj.mjOBJ_JOINT,
+                                          "Left_1_Joint_gripper_left")
+        support_jnt_id = mujoco.mj_name2id(self.physics.model.ptr, mujoco.mjtObj.mjOBJ_JOINT,
+                                           "Left_Support_Joint_gripper_left")
 
-        close_dir = (self.physics.bind(self.arm.gripper_left_site[0]).xmat.reshape([3, 3])
-                     @ np.array([.0, .0, 1.0]).reshape([3, 1])).reshape([-1])
+        active_dof = self.physics.model.jnt_dofadr[active_jnt_id]
+        support_dof = self.physics.model.jnt_dofadr[support_jnt_id]
 
-        dot_product = np.dot(jac_3d, close_dir)
-        jac_1d = dot_product / np.linalg.norm(close_dir)  # 向量投影
-        jac_1d *= 2  #两个爪子
+        # 3. 【关键修复】闭环运动学合成: J_true = J_active - J_support  J*dq1 = dx = J1*dq1 + J2*dq2 -> dq1 = -dq2 -> J = J1 - J2
+        jac_active_3d = jacp[:, active_dof]
+        jac_support_3d = jacp[:, support_dof]
+        jac_true_3d = jac_active_3d - jac_support_3d
+
+        # 4. 投影到开合方向
+        close_dir = (site_element.xmat.reshape([3, 3]) @ np.array([.0, .0, 1.0]).reshape([3, 1])).reshape([-1])
+
+        jac_1d = np.dot(jac_true_3d, close_dir)
+        jac_1d *= 2.0  # 两个爪子
 
         return jac_1d
 
     @property
     def left_gripper_djac_physics(self):
         """
-        获取指定site的6维空间雅可比矩阵（平移+旋转）
-        返回:
-            jacobian: np.ndarray - 6×nv的雅可比矩阵（nv为关节自由度）
+        获取指定site的闭环 1D 空间雅可比导数
+
+        J*dq1 = dx = J1*dq1 + J2*dq2 -> dq1 = -dq2 -> J = J1 - J2
+        J_1d = J * R * [0 0 1]
+
+        dJ_1d = dJ * R * [0 0 1] + J * (omega * R) * [0 0 1]
+        q1: "Left_1_Joint_gripper_left", q2: "Left_Support_Joint_gripper_left"
+        R: site固定系到全局 omega：site固定系的角速度（在全局系下）
+
+        由于q1和q2不严格相等（mujoco原因），因此和理论值有差别
         """
-        body_name = self.arm.gripper_left_body_name[0]
-        # 1. 获取site ID并验证
-        body_id = mujoco.mj_name2id(self.physics.model.ptr, mujoco.mjtObj.mjOBJ_BODY, body_name)
-        site_pos = self.physics.bind(self.arm.gripper_left_site[0]).pos  # 相对body的位置
+        site_element = self.physics.bind(self.arm.gripper_left_site[0])
+        site_xpos = site_element.xpos
+        body_id = self.physics.model.site_bodyid[site_element.element_id]
 
-        # 2. 初始化存储数组（J和J_dot）
         nv = self.physics.model.ptr.nv
-        jacp_dot = np.zeros((3, nv))  # 平移部分的J_dot
-        jacr_dot = np.zeros((3, nv))  # 旋转部分的J_dot
+        jacp_dot = np.zeros((3, nv))
+        jacr_dot = np.zeros((3, nv))
 
-        # 3. 计算雅可比矩阵J
-        mujoco.mj_jacDot(self.physics.model.ptr, self.physics.data.ptr, jacp_dot, jacr_dot, site_pos, body_id)
+        # 1. 计算 \dot{J}
+        mujoco.mj_jacDot(self.physics.model.ptr, self.physics.data.ptr, jacp_dot, jacr_dot, site_xpos, body_id)
 
-        left_gripper_joint_ids = self.physics.bind(self.arm.joint_left_grippers).element_id
-        left_gripper_joint_dof_ins = self.physics.model.jnt_dofadr[left_gripper_joint_ids]
-        djac_3d = jacp_dot[:, left_gripper_joint_dof_ins].reshape([-1])
+        # 2. 为了计算补偿项，我们还需要当前的位置雅可比 J 和旋转雅可比
+        jacp = np.zeros((3, nv))
+        jacr = np.zeros((3, nv))
+        mujoco.mj_jac(self.physics.model.ptr, self.physics.data.ptr, jacp, jacr, site_xpos, body_id)
 
-        close_dir = (self.physics.bind(self.arm.gripper_left_site[0]).xmat.reshape([3, 3])
-                     @ np.array([.0, .0, 1.0]).reshape([3, 1])).reshape([-1])
+        # 获取索引
+        active_jnt_id = mujoco.mj_name2id(self.physics.model.ptr, mujoco.mjtObj.mjOBJ_JOINT,
+                                          "Left_1_Joint_gripper_left")
+        support_jnt_id = mujoco.mj_name2id(self.physics.model.ptr, mujoco.mjtObj.mjOBJ_JOINT,
+                                           "Left_Support_Joint_gripper_left")
 
-        dot_product = np.dot(djac_3d, close_dir)
-        djac_1d = dot_product / np.linalg.norm(close_dir)  # 向量投影
-        djac_1d *= 2  # 两个爪子
+        active_dof = self.physics.model.jnt_dofadr[active_jnt_id]
+        support_dof = self.physics.model.jnt_dofadr[support_jnt_id]
+
+        # 3. 闭环合成: \dot{J}_true 和 J_true   J*dq1 = dx = J1*dq1 + J2*dq2 -> dq1 = -dq2 -> J = J1 - J2
+        djac_true_3d = jacp_dot[:, active_dof] - jacp_dot[:, support_dof]
+        jac_true_3d = jacp[:, active_dof] - jacp[:, support_dof]
+
+        # 4. 计算当前的开合方向 close_dir
+        close_dir = (site_element.xmat.reshape([3, 3]) @ np.array([.0, .0, 1.0]).reshape([3, 1])).reshape([-1])
+
+        # 【核心物理修复】：计算投影轴由于机械臂挥动产生的旋转导数 dn/dt
+        # 1) 利用旋转雅可比和当前关节速度，算出 Site 的绝对角速度 omega
+        # omega_site = self.physics.data.cvel[body_id][:3]
+        # 2) 向量旋转导数公式：dn/dt = omega x n
+        close_dir_dot = np.cross(self.physics.data.cvel[body_id][:3], close_dir)
+
+        # 5. 完整的微积分乘积法则: d(J·n)/dt = \dot{J}·n + J·\dot{n}
+        term1 = np.dot(djac_true_3d, close_dir)
+        term2 = np.dot(jac_true_3d, close_dir_dot)
+        djac_1d = term1 + term2
+
+        djac_1d *= 2.0  # 两个爪子
 
         return djac_1d
 

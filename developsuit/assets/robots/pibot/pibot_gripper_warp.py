@@ -45,13 +45,14 @@ class PiBot_warp:
 
         # 获取起始 ID
         start_id = self._find_element_ids(mujoco.mjtObj.mjOBJ_JOINT, ["stock"])[0]
+        start_adr = self.mj_model.jnt_qposadr[start_id]
         # 针对 qpos (7维: 3位置 + 4四元数)
-        self.stock_qpos_ids = torch.arange(start_id, start_id + 7, device="cuda")
+        self.stock_qpos_adrs = torch.arange(start_adr, start_adr + 7, device="cuda")
         # 针对 qvel (6维: 3线速度 + 3角速度)
         # 注意：自由关节在 nv 中只占 6 维，对应的起始地址通常也是 start_id（如果之前没有跳变）
         # 但更安全的方法是查 mj_model.jnt_dofadr[start_id]
-        start_nv_id = self.mj_model.jnt_dofadr[start_id]
-        self.stock_qvel_ids = torch.arange(start_nv_id, start_nv_id + 6, device="cuda")
+        start_nv_adr = self.mj_model.jnt_dofadr[start_id]
+        self.stock_qvel_adrs = torch.arange(start_nv_adr, start_nv_adr + 6, device="cuda")
 
         # ===== 几何（geom）ID 查找 =====
         geom_names = [
@@ -87,6 +88,9 @@ class PiBot_warp:
 
         self.gripper_left_site_names = ["gripper_left_1_site", "gripper_left_2_site"]
         self.gripper_left_site_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, self.gripper_left_site_names)
+
+        self.gripper_left_body_names = ["Left_Support_Link_gripper_left", "Right_Support_Link_gripper_left"]
+        self.gripper_left_body_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_BODY, self.gripper_left_body_names)
 
         self.wrench_site_left_names = ["eef_left_wrench"]
         self.wrench_site_left_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, self.wrench_site_left_names)
