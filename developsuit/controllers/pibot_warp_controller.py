@@ -3,15 +3,22 @@ import warp as wp
 
 
 class PiBot_Warp_Controller:
-    def __init__(self, nworld, mjw_model, mjw_data, jnt_dof_ids, timestep, kp, damping_ratio, ki, min_effort=-60.0,
+    def __init__(self, nworld, mjw_model, mjw_data, jnt_qpos_adrs, jnt_dof_adrs, actuator_ids, timestep, kp, damping_ratio, ki, min_effort=-60.0,
                  max_effort=60.0, device="cuda"):
         self.nworld = nworld
         self.device = device
         self.mjw_model = mjw_model
         self.mjw_data = mjw_data
-        jnt_dof_ids = torch.tensor(jnt_dof_ids, device=device).long()
-        self.jnt_qpos_adrs = wp.to_torch(mjw_model.jnt_qposadr)[jnt_dof_ids]
-        self.jnt_dof_adrs = wp.to_torch(mjw_model.jnt_dofadr)[jnt_dof_ids]
+        self.jnt_qpos_adrs = torch.tensor(jnt_qpos_adrs, dtype=torch.long, device=device)
+        self.jnt_dof_adrs = torch.tensor(jnt_dof_adrs, dtype=torch.long, device=device)
+        self.actuator_ids = torch.tensor(actuator_ids, dtype=torch.long, device=device)
+        self.qpos_torch = wp.to_torch(self.mjw_data.qpos)
+        self.qvel_torch = wp.to_torch(self.mjw_data.qvel)
+        # 获取批量质量矩阵 M: [nworld, nv, nv]
+        self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
+        # 获取批量偏置力 bias: [nworld, nv]
+        self.M_full = wp.to_torch(self.mjw_data.qM)  # nM 是 MuJoCo 的质量矩阵
+        self.bias_full = wp.to_torch(self.mjw_data.qfrc_bias)
         self._timestep = timestep
 
         # 增益转为 Tensor 并移动到 GPU (Shape: [1, num_joints])
@@ -23,7 +30,7 @@ class PiBot_Warp_Controller:
         self._max_effort = max_effort
 
         # 积分项初始化 (Shape: [nworld, num_joints])
-        num_joints = len(jnt_dof_ids)
+        num_joints = len(jnt_dof_adrs)
         self.integral = torch.zeros((nworld, num_joints), device=device)
 
     def run(self, target_qpos, target_ddq_grp=None, grp_joint_id=None):
@@ -33,8 +40,8 @@ class PiBot_Warp_Controller:
         """
         # 1. 获取当前状态 (从 mjw_data 映射的 torch 视图中切片)
         # qpos 形状为 [nworld, nq]，根据 dof_ids 提取对应的关节
-        qpos = wp.to_torch(self.mjw_data.qpos)[:, self.jnt_qpos_adrs]
-        qvel = wp.to_torch(self.mjw_data.qvel)[:, self.jnt_dof_adrs]
+        qpos = self.qpos_torch[:, self.jnt_qpos_adrs]
+        qvel = self.qvel_torch[:, self.jnt_dof_adrs]
 
         # 2. 计算 PID 误差
         q_error = target_qpos - qpos
@@ -49,15 +56,10 @@ class PiBot_Warp_Controller:
             self.integral[:, grp_joint_id] = 0
 
         # 3. 动力学补偿：Torque = M * ddq + bias
-        # 获取批量质量矩阵 M: [nworld, nv, nv]
-        # 获取批量偏置力 bias: [nworld, nv]
-        M_full = wp.to_torch(self.mjw_data.qM)  # nM 是 MuJoCo 的质量矩阵
-        bias_full = wp.to_torch(self.mjw_data.qfrc_bias)
-
         # 提取相关关节的子矩阵
         # M 形状应为 [nworld, num_joints, num_joints]
-        M = M_full[:, self.jnt_dof_adrs, :][:, :, self.jnt_dof_adrs]
-        bias = bias_full[:, self.jnt_dof_adrs]
+        M = self.M_full[:, self.jnt_dof_adrs, :][:, :, self.jnt_dof_adrs]
+        bias = self.bias_full[:, self.jnt_dof_adrs] # bias 形状为 [nworld, num_joints]
 
         # 4. 执行批量矩阵乘法 (BMM)
         # torch.bmm 要求输入为 [B, N, M] 和 [B, M, P]
@@ -70,5 +72,4 @@ class PiBot_Warp_Controller:
 
         # 将结果写入 mjw_data.ctrl
         # 注意：这里假设执行器顺序与关节顺序一致，如果不一致需通过 id 映射
-        ctrl_view = wp.to_torch(self.mjw_data.ctrl)
-        ctrl_view[:, :] = torque
+        self.ctrl_torch[:, self.actuator_ids] = torque

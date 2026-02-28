@@ -54,22 +54,6 @@ class PiBot_warp:
         start_nv_adr = self.mj_model.jnt_dofadr[start_id]
         self.stock_qvel_adrs = torch.arange(start_nv_adr, start_nv_adr + 6, device="cuda")
 
-        # ===== 几何（geom）ID 查找 =====
-        geom_names = [
-            "rack_cnt", "desk_cnt", "stock_cnt",
-            "arm_base_link_left_cnt", "Link1_left_cnt", "Link2_left_cnt", "Link3_left_cnt",
-            "Link4_left_cnt", "Link5_left_cnt", "Link6_left_cnt",
-            "arm_base_link_right_cnt", "Link1_right_cnt", "Link2_right_cnt", "Link3_right_cnt",
-            "Link4_right_cnt", "Link5_right_cnt", "Link6_right_cnt",
-            "base_gripper_left_cnt", "Left_1_Link_gripper_left_cnt", "Left_Support_Link_gripper_left_cnt",
-            "Left_2_Link_gripper_left_cnt", "Right_2_Link_gripper_left_cnt",
-            "Right_1_Link_gripper_left_cnt", "Right_Support_Link_gripper_left_cnt",
-            "base_gripper_right_cnt", "Left_1_Link_gripper_right_cnt", "Left_Support_Link_gripper_right_cnt",
-            "Left_2_Link_gripper_right_cnt", "Right_2_Link_gripper_right_cnt",
-            "Right_1_Link_gripper_right_cnt", "Right_Support_Link_gripper_right_cnt",
-        ]
-        self.geom_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_GEOM, geom_names)
-
         # ===== 位点（site）ID 查找 =====
         self.eef_site_names = ["end_effector_left", "end_effector_right"]
         self.eef_site_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, self.eef_site_names)

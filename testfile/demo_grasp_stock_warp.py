@@ -3,17 +3,15 @@ from developsuit.utils.transform_utils_torch import *
 import matplotlib.pyplot as plt
 import time
 
-
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
+if_plot = False
+if_test_time = False
 
 def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     # --- 配置参数 ---
     f_grp = 45.0
     step_per_ik = 10
     step_move_max = 0.0003
-    arrive_threshold = 0.5e-4
-    dq_arrive = 1e-3
 
     my_env = PiBotEnv(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control)
     my_env.reset()
@@ -31,32 +29,34 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     # 状态变量
     target_q = my_env.arm_qpos[:, 0:7].clone()
     target_x = my_env.xpose_left.clone()
-    qvel_history = torch.ones((num_envs, 10), device=device) * 99.0
     global_step = 0
+    peak_ncon_max = 0
+    peak_nefc_max = 0
 
-    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, use_done=True, if_ik=True):
-        nonlocal global_step, target_x, target_q, qvel_history
+    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, if_ik=True):
+        nonlocal global_step, target_x, target_q, peak_ncon_max, peak_nefc_max # “不要在 sub_step_move 里面新建这四个局部变量，我要用的就是外面 grasp_stock_torch 函数里定义的那四个。我对它们做的任何修改（比如步数增加、状态更新），都要真实地反映到外层去。”
 
         # --- 初始化监测变量 ---
         t_start = time.perf_counter()
         done_mask = torch.zeros(num_envs, dtype=torch.bool, device=device)
         steps_executed = 0
+        t0, t1, t2, t3 = 0, 0, 0, 0
+        # 🟢 新增：用于记录本阶段的绝对峰值
+        peak_ncon_this_stage = 0
+        peak_nefc_this_stage = 0
+
+        # --- 在 for 循环外初始化时间累计变量 ---
+        time_ik_total = 0.0
+        time_ctrl_total = 0.0
+        time_physics_total = 0.0
 
         for ii in range(max_steps):
             t_step_start = time.perf_counter()  # 单步开始计时
+            if if_test_time:
+                torch.cuda.synchronize()  # 确保上一轮所有任务结清
+                t0 = time.perf_counter()
 
-            # 1. 检查停止条件
-            qvel_history = torch.roll(qvel_history, -1, dims=1)
-            qvel_history[:, -1] = torch.norm(my_env.arm_qvel, dim=-1)
-
-            velocity_stable = torch.all(qvel_history < dq_arrive, dim=-1)
-            dist_to_end = torch.norm(target_x_end[:, 0:3] - my_env.xpose_left[:, 0:3], dim=-1)
-            pos_reached = dist_to_end < arrive_threshold
-
-            done_mask = done_mask | (velocity_stable & pos_reached)
-            if done_mask.all() and use_done: break
-
-            # 2. 插值规划与批量 IK
+            # ================= 模块 1：插值规划与批量 IK =================
             if (ii % step_per_ik == 0 and if_ik) or ii == 0:
                 diff = target_x_end[:, 0:3] - target_x[:, 0:3]
                 dist = torch.norm(diff, dim=-1, keepdim=True)
@@ -70,33 +70,76 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
                 new_target_q = torch.cat([target_arm_q, torch.full((num_envs, 1), gripper_val, device=device)], dim=-1)
                 target_q = torch.where(done_mask.unsqueeze(-1), target_q, new_target_q)
 
-            # 3. 执行控制与物理步进
+            if if_test_time:
+                torch.cuda.synchronize()
+                t1 = time.perf_counter()
+
+            # ================= 模块 2：执行控制 (计算力矩) =================
             if use_touch_ctrl:
                 my_env.touch_ctrl_left(joints=target_q, de=0.06, fd=f_grp)
             else:
                 my_env.ctrl_left(joints=target_q)
 
+            if if_test_time:
+                torch.cuda.synchronize()
+                t2 = time.perf_counter()
+
+            # ================= 模块 3：物理仿真 (Warp/MuJoCo) =================
             my_env.step()
 
+            if if_test_time:
+                torch.cuda.synchronize()
+                t3 = time.perf_counter()
+                cur_ncon, cur_nefc = my_env.monitor_memory_peaks()
+                peak_ncon_this_stage = max(peak_ncon_this_stage, cur_ncon)
+                peak_nefc_this_stage = max(peak_nefc_this_stage, cur_nefc)
+                peak_ncon_max = max(peak_ncon_max, cur_ncon)
+                peak_nefc_max = max(peak_nefc_max, cur_nefc)
+
+                # --- 累加耗时 ---
+                time_ik_total += (t1 - t0)
+                time_ctrl_total += (t2 - t1)
+                time_physics_total += (t3 - t2)
+                steps_executed += 1
+
+                if ii > 0 and ii % 50 == 0:
+                    print(f"[SubStep {ii}] 耗时占比检测 (近 50 步):")
+                    print(f"  -> IK与轨迹规划 : {time_ik_total:.4f}s")
+                    print(f"  -> 控制器计算   : {time_ctrl_total:.4f}s")
+                    print(f"  -> 物理引擎Step : {time_physics_total:.4f}s")
+
+                    step_fps = 50.0 / (time_ik_total + time_ctrl_total + time_physics_total)
+                    print(f"  => 真实 Step Hz : {step_fps:.1f} | Total FPS: {step_fps * num_envs:.1f}")
+                    print(
+                        f"[SubStep {ii}] 接触峰值 ncon: {peak_ncon_this_stage} | 约束峰值 njmax(nefc): {peak_nefc_this_stage}")
+                    print(
+                        f"[总] 接触峰值 ncon: {peak_ncon_max} | 约束峰值 njmax(nefc): {peak_nefc_max}\n")
+
+                    # 清零，重新计算下 50 步
+                    time_ik_total = 0.0
+                    time_ctrl_total = 0.0
+                    time_physics_total = 0.0
+
             # 4. 记录数据 (仅记录 env 0 的状态以节省显存)
-            if global_step < max_total_steps:
-                # 提取环境 0 的当前状态
-                # 注意: 使用切片或直接赋值时，PyTorch 会自动处理，但为了安全起见，
-                # 如果你的环境张量带有梯度，最好加上 .detach()
+            if if_plot:
+                if global_step < max_total_steps:
+                    # 提取环境 0 的当前状态
+                    # 注意: 使用切片或直接赋值时，PyTorch 会自动处理，但为了安全起见，
+                    # 如果你的环境张量带有梯度，最好加上 .detach()
 
-                # 记录实际状态
-                log_arm_q[global_step] = my_env.arm_qpos[0, 0:7].detach()
-                log_arm_x[global_step] = my_env.xpose_left[0].detach()
+                    # 记录实际状态
+                    log_arm_q[global_step] = my_env.arm_qpos[0, 0:7].detach()
+                    log_arm_x[global_step] = my_env.xpose_left[0].detach()
 
-                # 记录目标指令
-                log_target_q[global_step] = target_q[0, 0:7].detach()
-                log_target_x[global_step] = target_x[0].detach()
+                    # 记录目标指令
+                    log_target_q[global_step] = target_q[0, 0:7].detach()
+                    log_target_x[global_step] = target_x[0].detach()
 
-                # 记录力觉与力矩反馈
-                log_touch_force[global_step] = my_env.left_touch_force[0].detach()
-                log_xwrench[global_step] = my_env.xwrench_eef_left[0].detach()
+                    # 记录力觉与力矩反馈
+                    log_touch_force[global_step] = my_env.left_touch_force[0].detach()
+                    log_xwrench[global_step] = my_env.xwrench_eef_left[0].detach()
 
-                global_step += 1
+                    global_step += 1
 
             # --- 单步帧率监测 ---
             steps_executed += 1
@@ -132,12 +175,12 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
 
     # 2. 移动到毛料侧方 (接近)
     target_end = my_env.grasp_pose.clone()
-    sub_step_move(target_end, 1000, gripper_val=0.0)
+    sub_step_move(target_end, 800, gripper_val=0.0)
 
     print("Reached side of stock, starting to grasp...\n")
 
     # 3. 夹取 (原地动作)
-    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, use_done=False, if_ik=False)
+    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, if_ik=False)
 
     print("Grasped stock, starting to lift...\n")
 
@@ -171,7 +214,8 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     print("Task completed, starting to plot results...\n")
 
     # --- 绘图部分 (取 env_0) ---
-    plot_results(global_step, log_arm_q, log_arm_x, log_target_q, log_target_x, log_touch_force, log_xwrench)
+    if if_plot:
+        plot_results(global_step, log_arm_q, log_arm_x, log_target_q, log_target_x, log_touch_force, log_xwrench)
 
 
 def plot_results(steps, arm_q, arm_x, tar_q, tar_x, touch, wrench):
@@ -209,6 +253,6 @@ def plot_results(steps, arm_q, arm_x, tar_q, tar_x, touch, wrench):
     plt.show()
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     # grasp_stock_torch(num_envs=2, show_mode="show", timestep_control=0.01)
     grasp_stock_torch(num_envs=128, show_mode="no_show", timestep_control=0.01)

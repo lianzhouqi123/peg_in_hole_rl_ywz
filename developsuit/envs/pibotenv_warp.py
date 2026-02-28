@@ -10,9 +10,8 @@ import numpy as np
 import time
 import torch
 
-
 wp.init()
-device="cuda" if torch.cuda.is_available() else "cpu"
+device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 class Zk_Warp_Controller:
@@ -98,7 +97,7 @@ class Zk_Warp_Controller:
         self.ddq_last = ddq
 
         # 更新历史力
-        self.T_touch_old = self.T_touch_filtered.clone()
+        self.T_touch_old.copy_(self.T_touch_filtered)
 
         return ddq
 
@@ -126,11 +125,10 @@ class PiBotEnv:
         # # 2. 核心：推送到 GPU 并开启 batch
         # # mjw_model 是共享的（节省显存），mjw_data 会创建 num_envs 个独立副本
         self.mjw_model = mjw.put_model(self.mj_model)
-        self.mjw_data = mjw.put_data(self.mj_model, self.mj_data, nworld=num_envs, njmax=1000, nconmax=1000)
+        self.mjw_data = mjw.put_data(self.mj_model, self.mj_data, nworld=num_envs, njmax=200, nconmax=25)
 
         self.contact = self.mjw_data.contact
 
-        # todo
         if self.show_mode == "show":
             # 使用原生的 mj_model 和 mj_data (它们在 CPU 上，将作为渲染载体)
             self._viewer = mujoco.viewer.launch_passive(self.mj_model, self.mj_data)
@@ -143,27 +141,61 @@ class PiBotEnv:
             self._step_start = time.time()
 
         # 创建控制器
-        self.controller = PiBot_Warp_Controller(self.num_envs, self.mjw_model, self.mjw_data, self.arm.joint_ids, self.timestep_control,
-                                                kp=6500, damping_ratio=0.32, ki=5000, min_effort=-60.0, max_effort=60.0, device=device)
+        self.controller = PiBot_Warp_Controller(self.num_envs, self.mjw_model, self.mjw_data, self.arm.joint_qpos_adrs,
+                                                self.arm.joint_dof_adrs, self.arm.actuator_ids, self.timestep_control,
+                                                kp=6500, damping_ratio=0.32, ki=5000, min_effort=-60.0, max_effort=60.0,
+                                                device=device)
         self.zk_controller = Zk_Warp_Controller(nworld=self.num_envs, timestep=self.timestep_control)
         self.wrench_eef_left = torch.zeros([6], dtype=torch.float32, device=device)
         self.xwrench_eef_left = torch.zeros([6], dtype=torch.float32, device=device)
         self.wrench_filter_coef = 0.01  # 越小越平滑
 
         # 信息
-        self.qpos_all = wp.to_torch(self.mjw_data.qpos)  # [nworld, nq]  与mjw_data共享内存
-        self.qvel_all = wp.to_torch(self.mjw_data.qvel)  # [nworld, nv]
-
         self.arm_vel_max_sec = torch.ones([self.num_joints]) * 1
-        self.arm_right_joint_fix = torch.tensor([90, -70, 70, 0., 80., 0., 0. ], dtype=torch.float32, device=device) / 180 * torch.pi
+        self.arm_right_joint_fix = torch.tensor([90, -70, 70, 0., 80., 0., 0.], dtype=torch.float32,
+                                                device=device) / 180 * torch.pi
+
+        # 1. 缓存所有底层 Warp 数组的 Torch 视图 (仅创建一次)
+        self.qpos_torch = wp.to_torch(self.mjw_data.qpos)
+        self.qvel_torch = wp.to_torch(self.mjw_data.qvel)
+        self.site_xpos_torch = wp.to_torch(self.mjw_data.site_xpos)
+        self.site_xmat_torch = wp.to_torch(self.mjw_data.site_xmat)
+        self.sensordata_torch = wp.to_torch(self.mjw_data.sensordata)
+
+        # 2. 预分配雅可比计算所需的 GPU 内存
+        nv = self.mj_model.nv
+        self.jacp_wp = wp.zeros((self.num_envs, 3, nv), dtype=wp.float32, device=device)
+        self.jacr_wp = wp.zeros((self.num_envs, 3, nv), dtype=wp.float32, device=device)
+        self.jacp_torch = wp.to_torch(self.jacp_wp)
+        self.jacr_torch = wp.to_torch(self.jacr_wp)
+
+        # 预分配 Body ID 张量 (左臂末端和夹爪)
+        self.eef_body_torch = torch.full((self.num_envs,), self.mj_model.site_bodyid[self.arm.eef_site_ids[0]],
+                                         dtype=torch.int32, device=device)
+        self.eef_body_wp = wp.from_torch(self.eef_body_torch, dtype=wp.int32)
+
+        self.grp_body_torch = torch.full((self.num_envs,), self.arm.gripper_left_body_ids[0], dtype=torch.int32,
+                                         device=device)
+        self.grp_body_wp = wp.from_torch(self.grp_body_torch, dtype=wp.int32)
+
+        self.num_micro_steps = int(self.timestep_control / self._timestep)
+
+        # 4. 预定义数学常量 (避免循环中反复将常量推送到 GPU)
+        self.z_axis_torch = torch.tensor([0.0, 0.0, 1.0], dtype=torch.float32, device=device).view(3, 1)
+        self.theta_offset = 42.79 / 180.0 * torch.pi
+        self.gripper_L = 0.055
+
+        # ✅ 新增预分配：不要在循环里创建 Tensor
+        self.joints_ctrl_cache = torch.zeros([self.num_envs, 14], dtype=torch.float32, device=device)
+        self.ik_batch_idx = torch.arange(self.num_envs, device=device)
 
     def render(self):
         if self.show_mode == "show":
             # 1. 将 Env 0 的状态从 GPU (PyTorch/Warp) 拉回 CPU 的 NumPy 数组
             # 这里利用之前已经映射好的 self.qpos_all 张量
             # 使用 .detach().cpu().numpy() 安全转换为 numpy 数组
-            env_0_qpos = self.qpos_all[0].detach().cpu().numpy()
-            env_0_qvel = self.qvel_all[0].detach().cpu().numpy()
+            env_0_qpos = self.qpos_torch[0].detach().cpu().numpy()
+            env_0_qvel = self.qvel_torch[0].detach().cpu().numpy()
 
             # 2. 覆盖 CPU 实例的 data
             with self._viewer.lock():
@@ -190,16 +222,18 @@ class PiBotEnv:
 
     # 初始化环境
     def reset(self):
-        arm_init_left = torch.tensor([90, -70, 70, 0., 80., 0., 0. ], dtype=torch.float32, device=device) / 180 * torch.pi
+        arm_init_left = torch.tensor([90, -70, 70, 0., 80., 0., 0.], dtype=torch.float32,
+                                     device=device) / 180 * torch.pi
         full_arm_init = torch.cat([arm_init_left, self.arm_right_joint_fix])  # 14 维
 
-        stack_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107,], dtype=torch.float32, device=device)
+        stack_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107, ], dtype=torch.float32,
+                                       device=device)
 
         # 关节角与角速度清零
-        self.qpos_all.zero_()
-        self.qvel_all.zero_()
-        self.qpos_all[:, self.arm.joint_qpos_adrs] = full_arm_init  # 14 维
-        self.qpos_all[:, self.arm.stock_qpos_adrs] = stack_pose_init
+        self.qpos_torch.zero_()
+        self.qvel_torch.zero_()
+        self.qpos_torch[:, self.arm.joint_qpos_adrs] = full_arm_init  # 14 维
+        self.qpos_torch[:, self.arm.stock_qpos_adrs] = stack_pose_init
 
         # 物理系统执行一步（让初始状态生效）
         mjw.step(self.mjw_model, self.mjw_data)
@@ -211,59 +245,62 @@ class PiBotEnv:
         self.controller.run(joints.reshape([self.num_envs, 14]))
 
     def ctrl_left(self, joints=None):
-        joints_ctrl = torch.zeros([self.num_envs, 14], dtype=torch.float32, device=device)
+        self.joints_ctrl_cache.zero_()  # 🚀 原地清零，0 显存分配
         if joints is not None:
-            joints_ctrl[:, 0:7] = joints.reshape([self.num_envs, 7])
-
-        joints_ctrl[:, 7:14] = self.arm_right_joint_fix.reshape([-1])
-        self.ctrl(joints=joints_ctrl)
+            self.joints_ctrl_cache[:, 0:7] = joints.reshape([self.num_envs, 7])
+        self.joints_ctrl_cache[:, 7:14] = self.arm_right_joint_fix.reshape([-1])
+        self.ctrl(joints=self.joints_ctrl_cache)
 
     def touch_ctrl_left(self, joints, de, fd):
         target_grp_ddq = self.zk_controller.update(de, fd, self.left_touch_force, self.left_gripper_jac_mjw,
                                                    self.left_gripper_djac, self.grp_distance, self.arm_qvel[:, 6])
-        joints_ctrl = torch.zeros([self.num_envs, 14], dtype=torch.float32, device=device)
-        joints_ctrl[:, 0:7] = joints.reshape([self.num_envs, 7])
-        joints_ctrl[:, 7:14] = self.arm_right_joint_fix.reshape([-1])
-
-        # 执行
-        # max_arm_step = (self.arm_vel_max_sec * self._timestep).reshape([self.num_joints])
-        # joint_step = np.clip(joint_step, -max_arm_step, max_arm_step)
-
-        self.controller.run(joints_ctrl, target_ddq_grp=target_grp_ddq, grp_joint_id=6)
+        self.joints_ctrl_cache.zero_()  # 🚀 原地清零
+        self.joints_ctrl_cache[:, 0:7] = joints.reshape([self.num_envs, 7])
+        self.joints_ctrl_cache[:, 7:14] = self.arm_right_joint_fix.reshape([-1])
+        self.controller.run(self.joints_ctrl_cache, target_ddq_grp=target_grp_ddq, grp_joint_id=6)
 
     def step(self):
-        time0 = wp.to_torch(self.mjw_data.time)[0] + 0
-
         # 物理系统执行
-        while wp.to_torch(self.mjw_data.time)[0] < time0 + self.timestep_control:
+        for ii in range(self.num_micro_steps):
             mjw.step(self.mjw_model, self.mjw_data)
-            self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
-                                    + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
-            self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
-                                     + (1 - self.wrench_filter_coef) * self.xwrench_eef_left)
+        self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
+                                + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
+        self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
+                                 + (1 - self.wrench_filter_coef) * self.xwrench_eef_left)
 
         # 显示
         self.render()
 
+    def monitor_memory_peaks(self):
+        """
+        用于监测当前所有环境中的最大接触数(ncon)和标量约束数(nefc/njmax)。
+        仅在调试配置 nconmax 和 njmax 时使用！
+        """
+        # 将 Warp 数据转为 Torch 张量并获取最大值 (这会触发隐式同步，很慢，但调试无所谓)
+        current_max_ncon = int(wp.to_torch(self.mjw_data.nacon).item()/self.num_envs)
+        current_max_nefc = wp.to_torch(self.mjw_data.nefc).max().item()
+
+        return current_max_ncon, current_max_nefc
+
     @property
     def arm_qpos(self):
-        return wp.to_torch(self.mjw_data.qpos)[:,self.arm.joint_qpos_adrs]
+        return self.qpos_torch[:, self.arm.joint_qpos_adrs]
 
     @property
     def arm_qvel(self):
-        return wp.to_torch(self.mjw_data.qvel)[:,self.arm.joint_dof_adrs]
+        return self.qvel_torch[:, self.arm.joint_dof_adrs]
 
     @property
     def arm_qpos_left(self):
-        return wp.to_torch(self.mjw_data.qpos)[:,self.arm.joint_left_qpos_adrs]
+        return self.qpos_torch[:, self.arm.joint_left_qpos_adrs]
 
     @property
     def arm_qvel_left(self):
-        return wp.to_torch(self.mjw_data.qvel)[:,self.arm.joint_left_dof_adrs]
+        return self.qvel_torch[:, self.arm.joint_left_dof_adrs]
 
     @property
     def stock_pose(self):
-        return wp.to_torch(self.mjw_data.qpos)[:,self.arm.stock_qpos_adrs]
+        return self.qpos_torch[:, self.arm.stock_qpos_adrs]
 
     @property
     def grasp_pose(self):
@@ -276,12 +313,12 @@ class PiBotEnv:
         # 2. 提取位置 (xpos)
         # Warp 映射出来的 site_xpos 通常是平铺的 [num_envs * n_sites, 3]
         # 我们将其重塑为 [num_envs, n_sites, 3] 后取对应的 site_id
-        all_pos = wp.to_torch(self.mjw_data.site_xpos).view(self.num_envs, -1, 3)
+        all_pos = self.site_xpos_torch.view(self.num_envs, -1, 3)
         pos = all_pos[:, site_id, :]  # [num_envs, 3]
 
         # 3. 提取旋转矩阵 (xmat)
         # site_xmat 通常是 [num_envs * n_sites, 3, 3] 或 [num_envs * n_sites, 9]
-        all_mat = wp.to_torch(self.mjw_data.site_xmat).view(self.num_envs, -1, 3, 3)
+        all_mat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)
         mat = all_mat[:, site_id, :, :]  # [num_envs, 3, 3]
 
         # 4. 矩阵转四元数 (wxyz)
@@ -292,22 +329,20 @@ class PiBotEnv:
 
     @property
     def stock_vel(self):
-        return wp.to_torch(self.mjw_data.qvel)[:,self.arm.stock_qvel_adrs]
+        return self.qvel_torch[:, self.arm.stock_qvel_adrs]
 
     @property
     def xpos_left(self):
         """返回所有环境、所有末端站点的世界坐标: [nworld, 3]"""
         # site_xpos 的原始形状通常是 [nworld, nsite, 3]
-        all_site_xpos = wp.to_torch(self.mjw_data.site_xpos)
-        return all_site_xpos[:, self.arm.eef_site_ids[0], :]
+        return self.site_xpos_torch[:, self.arm.eef_site_ids[0], :]
 
     @property
     def xmat_left(self):
         """返回所有环境、所有末端站点的旋转矩阵: [nworld, 3, 3]"""
         # site_xmat 的原始形状是 [nworld, nsite, 9]，需要 reshape
-        all_site_xmat = wp.to_torch(self.mjw_data.site_xmat)
         # 提取特定 site 并重塑为 3x3 矩阵
-        mats = all_site_xmat[:, self.arm.eef_site_ids[0], :].view(self.num_envs, 3, 3)
+        mats = self.site_xmat_torch[:, self.arm.eef_site_ids[0], :].view(self.num_envs, 3, 3)
         return mats
 
     @property
@@ -324,15 +359,13 @@ class PiBotEnv:
 
     @property
     def base_xpos_left(self):
-        all_site_xpos = wp.to_torch(self.mjw_data.site_xpos)
-        return all_site_xpos[:, self.arm.base_site_ids[0], :]
+        return self.site_xpos_torch[:, self.arm.base_site_ids[0], :]
 
     @property
     def base_xmat_left(self):
         # site_xmat 的原始形状是 [nworld, nsite, 9]，需要 reshape
-        all_site_xmat = wp.to_torch(self.mjw_data.site_xmat)
         # 提取特定 site 并重塑为 3x3 矩阵
-        mats = all_site_xmat[:, self.arm.base_site_ids[0], :].view(self.num_envs, 3, 3)
+        mats = self.site_xmat_torch[:, self.arm.base_site_ids[0], :].view(self.num_envs, 3, 3)
         return mats
 
     @property
@@ -342,19 +375,17 @@ class PiBotEnv:
         返回形状: [nworld, num_sensors, 3]
         """
         # 1. 提取传感器数据 (假设你已经有了 gyro_sensor_adr 列表)
-        # sensordata 是一维展开的，我们需要根据 adr 提取
-        all_sensordata = wp.to_torch(self.mjw_data.sensordata)  # [nworld, nsensor_data]
+        # sensordata 是一维展开的，我们需要根据 adr 提取  # [nworld, nsensor_data]
 
         # 假设每个陀螺仪占据连续 3 位 (x, y, z)
         # gyro_data 形状: [nworld, num_sensors, 3]
         gyro_data = torch.stack([
-            all_sensordata[:, adr: adr + 3] for adr in self.arm.base_gyro_sensor_adrs
+            self.sensordata_torch[:, adr: adr + 3] for adr in self.arm.base_gyro_sensor_adrs
         ], dim=1)
 
         # 2. 提取对应的 Site 旋转矩阵 [nworld, num_sensors, 3, 3]
         # 使用之前提到的 .view(-1, 3, 3) 技巧
-        all_site_xmat = wp.to_torch(self.mjw_data.site_xmat)
-        base_mats = all_site_xmat[:, self.arm.base_site_ids, :].view(self.num_envs, -1, 3, 3)
+        base_mats = self.site_xmat_torch[:, self.arm.base_site_ids, :].view(self.num_envs, -1, 3, 3)
 
         # 3. 批量矩阵乘法 (BMM)
         # 公式: omega_world = R_base * omega_local
@@ -370,20 +401,18 @@ class PiBotEnv:
         返回所有环境的左手触觉传感器数据
         返回形状: [nworld, num_left_sensors]
         """
-        # 1. 将原生的 sensordata 映射为 Torch Tensor
-        all_sensordata = wp.to_torch(self.mjw_data.sensordata)  # [nworld, total_sensor_dim]
+        # 1. 将原生的 sensordata 映射为 Torch Tensor  # [nworld, total_sensor_dim]
 
         # 2. 使用预先获取的 sensor_adrs 进行批量切片
         # 假设 left_touch_sensors 是一个包含多个传感器 ID 的列表
         # 提取结果形状为 [nworld, num_left_sensors]
-        return all_sensordata[:, self.arm.left_touch_sensor_adrs]
+        return self.sensordata_torch[:, self.arm.left_touch_sensor_adrs]
 
     def ikine_analytical_left_torch(self, pose_d):
         """
         基于 Torch 的并行解析逆运动学
         pose_d: [num_envs, 7] (pos_xyz, quat_wxyz)
         """
-        num_envs = pose_d.shape[0]
 
         # 1. 准备数据
         xd = pose_d[:, 0:3]  # [num_envs, 3]
@@ -422,8 +451,7 @@ class PiBotEnv:
         best_sol_idx = torch.argmin(dist, dim=-1)  # [num_envs]
 
         # 索引提取初步的最终解
-        num_envs = target_arm_q_all.shape[0]
-        batch_idx = torch.arange(num_envs, device=device)
+        batch_idx = self.ik_batch_idx
         nearest_q = target_arm_q_all[batch_idx, best_sol_idx]  # [num_envs, 6]
 
         # 【核心修改 2】：处理“全军覆没”的极端情况
@@ -438,192 +466,85 @@ class PiBotEnv:
     def left_site_jac(self):
         """
         利用 mujoco-warp 底层 mjw.jac 内核计算左臂末端的 6D 空间雅可比矩阵。
-        返回形状: [nworld, 6, 7] (前3维平移，后3维旋转)
         """
-
-        nworld = self.num_envs
-        nv = self.mj_model.nv
-
-        # ==========================================
-        # 1. 初始化 Warp 内存 (确保使用 wp.float32 防止类型报错)
-        # ==========================================
-        jacp_wp = wp.zeros((nworld, 3, nv), dtype=wp.float32, device=device)
-        jacr_wp = wp.zeros((nworld, 3, nv), dtype=wp.float32, device=device)
-
-        # ==========================================
-        # 2. 获取 Site 的全局坐标并转换为 wp.vec3
-        # ==========================================
         site_id = self.arm.eef_site_ids[0]
-        # 提取末端 Site 的全局坐标 [nworld, 3] 并确保内存连续
-        site_xpos_torch = wp.to_torch(self.mjw_data.site_xpos)[:, site_id, :].contiguous()
+
+        # 从缓存视图中提取坐标，只做极低开销的 from_torch 包装
+        site_xpos_torch = self.site_xpos_torch[:, site_id, :].contiguous()
         point_wp = wp.from_torch(site_xpos_torch, dtype=wp.vec3)
 
-        # ==========================================
-        # 3. 严格获取 Site 绑定的真实宿主 Body ID
-        # ==========================================
-        body_id = self.mj_model.site_bodyid[site_id]
-        body_torch = torch.full((nworld,), body_id, dtype=torch.int32, device=device)
-        body_wp = wp.from_torch(body_torch, dtype=wp.int32)
+        # 触发 GPU 内核，结果会直接写入已预分配的 self.jacp_wp 内存中
+        mjw.jac(self.mjw_model, self.mjw_data, self.jacp_wp, self.jacr_wp, point_wp, self.eef_body_wp)
 
-        # ==========================================
-        # 4. 调用 GPU 并行内核计算完整雅可比
-        # ==========================================
-        mjw.jac(self.mjw_model, self.mjw_data, jacp_wp, jacr_wp, point_wp, body_wp)
-
-        # 零拷贝转回 PyTorch 张量，形状均为 [nworld, 3, nv]
-        jacp_torch = wp.to_torch(jacp_wp)
-        jacr_torch = wp.to_torch(jacr_wp)
-
-        # ==========================================
-        # 5. 提取左臂的 7 个自由度并拼接
-        # ==========================================
-        # self.arm.joint_left_dof_adrs 应为包含 7 个索引的列表或 1D 张量
+        # 直接读取预先绑定好的 Torch 视图，0 转换开销
         dof_adrs = self.arm.joint_left_dof_adrs
+        jacp_arm = self.jacp_torch[:, :, dof_adrs]
+        jacr_arm = self.jacr_torch[:, :, dof_adrs]
 
-        # 提取对应列，形状变为 [nworld, 3, 7]
-        jacp_arm = jacp_torch[:, :, dof_adrs]
-        jacr_arm = jacr_torch[:, :, dof_adrs]
-
-        # 按照阻抗控制标准格式 [平移; 旋转] 沿着行(dim=1)进行堆叠
-        # 最终形状: [nworld, 6, 7]
-        jacobian = torch.cat([jacp_arm, jacr_arm], dim=1)
-
-        return jacobian
+        return torch.cat([jacp_arm, jacr_arm], dim=1)
 
     @property
     def grp_distance(self):
         """
         计算所有环境下左右夹爪指尖 site 之间的距离
-        返回形状: [n_envs]
         """
-        # 1. 获取所有 site 的世界坐标 [n_envs, n_site, 3]
-        # 注意：确保在 __init__ 中已经获取了 gripper_left_site_ids (包含两个 site 的 ID)
-        all_site_xpos = wp.to_torch(self.mjw_data.site_xpos)
+        # 直接使用缓存的 site 坐标池
+        pos_0 = self.site_xpos_torch[:, self.arm.gripper_left_site_ids[0], :]
+        pos_1 = self.site_xpos_torch[:, self.arm.gripper_left_site_ids[1], :]
 
-        # 2. 提取那两个特定的 site
-        # 假设 self.left_grp_site_indices = [id_finger_1, id_finger_2]
-        pos_0 = all_site_xpos[:, self.arm.gripper_left_site_ids[0], :]
-        pos_1 = all_site_xpos[:, self.arm.gripper_left_site_ids[1], :]
-
-        # 3. 计算欧氏距离
-        # dim=-1 表示在 XYZ 坐标维度上计算范数
-        distance = torch.linalg.norm(pos_1 - pos_0, dim=-1)
-
-        return distance
+        return torch.linalg.norm(pos_1 - pos_0, dim=-1)
 
     @property
     def left_gripper_jac(self):
         """
-        基于平行连杆机构解析推导的开合方向 1D 雅可比 [nworld] 解析方法，根据夹爪构型自己写
+        基于平行连杆机构解析推导的开合方向 1D 雅可比 [nworld] 解析方法
         """
-        # 获取所有环境的主动关节角度 [nworld]
-        q = wp.to_torch(self.mjw_data.qpos)[:, self.arm.joint_left_gripper_qpos_adrs[0]]
+        # 直接读取缓存的 qpos_torch
+        q = self.qpos_torch[:, self.arm.joint_left_gripper_qpos_adrs[0]]
 
-        # 2. 填入 XML 中的几何参数
-        theta_offset = 42.79 / 180 * torch.tensor(torch.pi, dtype=torch.float32, device=device)
-
-        # sqrt(0.037365 ** 2 + 0.040359 ** 2)
-        L = 0.055
-
-        # 3. 闭合为正
-        jac_1d = - 2.0 * L * torch.sin(theta_offset - q)
-
-        return jac_1d
+        # 全部使用 __init__ 初始化的浮点常量，不产生中间 Tensor
+        return -2.0 * self.gripper_L * torch.sin(self.theta_offset - q)
 
     @property
     def left_gripper_jac_mjw(self):
         """
-        直接调用 mujoco-warp 底层的 mjw.jac 并行内核计算雅可比，
-        用于校对纯解析推导的正确性。
+        直接调用 mujoco-warp 底层的 mjw.jac 并行内核计算雅可比
         """
-        nworld = self.num_envs
-        nv = self.mj_model.nv
-
-        # ==========================================
-        # 1. 初始化 Warp 内存以接收内核输出
-        # ==========================================
-        jacp_wp = wp.zeros((nworld, 3, nv), dtype=wp.float32, device=device)
-        jacr_wp = wp.zeros((nworld, 3, nv), dtype=wp.float32, device=device)
-
-        # ==========================================
-        # 2. 准备 point 参数 (必须转为 wp.vec3 数组)
-        # ==========================================
         site_id = self.arm.gripper_left_site_ids[0]
-        # 提取指尖 Site 的全局坐标 [nworld, 3] 并确保内存连续
-        site_xpos_torch = wp.to_torch(self.mjw_data.site_xpos)[:, site_id, :].contiguous()
-        # Warp 的黑魔法：将 (N,3) 的张量直接映射为结构体数组 array(dtype=vec3)
+
+        # 设置测试点坐标
+        site_xpos_torch = self.site_xpos_torch[:, site_id, :].contiguous()
         point_wp = wp.from_torch(site_xpos_torch, dtype=wp.vec3)
 
-        # ==========================================
-        # 3. 准备 body 参数 (必须是 int 数组)
-        # ==========================================
-        body_id = self.arm.gripper_left_body_ids[0]
-        body_torch = torch.full((nworld,), body_id, dtype=torch.int32, device=device)
-        body_wp = wp.from_torch(body_torch, dtype=wp.int32)
+        # 触发 GPU 内核，使用专属于夹爪的预分配 Body ID
+        mjw.jac(self.mjw_model, self.mjw_data, self.jacp_wp, self.jacr_wp, point_wp, self.grp_body_wp)
 
-        # ==========================================
-        # 4. 触发 GPU 并行计算完整雅可比矩阵
-        # ==========================================
-        # 注意：这里传入的是 mjw 的 Model 和 Data
-        mjw.jac(self.mjw_model, self.mjw_data, jacp_wp, jacr_wp, point_wp, body_wp)
-
-        # 将结果零拷贝转回 PyTorch 张量 [nworld, 3, nv]
-        jacp_torch = wp.to_torch(jacp_wp)
-
-        # ==========================================
-        # 5. 提取并合成并联机构的“真实闭环雅可比”
-        # ==========================================
-        # 找到主动关节和支撑(从动)关节在 nv 维度中的索引
+        # 提取相关列 (复用 jacp_torch)
         dof_active = self.mj_model.jnt_dofadr[
             mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, "Left_1_Joint_gripper_left")]
         dof_support = self.mj_model.jnt_dofadr[
             mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, "Left_Support_Joint_gripper_left")]
 
-        # 原生雅可比 J_active 是“假设支撑关节锁死”时，主动关节转动产生的指尖平移
-        jac_active_3d = jacp_torch[:, :, dof_active]
-        # 原生雅可比 J_support 是支撑关节独立转动时产生的指尖平移
-        jac_support_3d = jacp_torch[:, :, dof_support]
-
-        # 核心校对逻辑：
-        # 根据 pibot.xml 中的约束：polycoef="0 -1 0 0 0"
-        # 支撑关节转角永远等于主动关节的相反数： q_support = -q_active
-        # 根据多元微积分链式法则： d(Site) / d(q_active) = J_active * 1 + J_support * (-1)
+        jac_active_3d = self.jacp_torch[:, :, dof_active]
+        jac_support_3d = self.jacp_torch[:, :, dof_support]
         jac_true_3d = jac_active_3d - jac_support_3d
 
-        # ==========================================
-        # 6. 投影到开合方向并输出
-        # ==========================================
-        all_site_xmat = wp.to_torch(self.mjw_data.site_xmat).view(nworld, -1, 3, 3)
-        site_mat = all_site_xmat[:, site_id, :, :]
-        z_axis = torch.tensor([0.0, 0.0, 1.0], device=device, dtype=site_mat.dtype).view(3, 1)
-        close_dir = (site_mat @ z_axis).squeeze(-1)
+        # 利用缓存的旋转矩阵和预置的 z 轴张量计算投影
+        site_mat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)[:, site_id, :, :]
+        close_dir = (site_mat @ self.z_axis_torch).squeeze(-1)
 
-        # 点乘投影，并乘 2 (计算双指合力/总位移)
-        jac_1d_mjw = torch.sum(jac_true_3d * close_dir, dim=-1) * 2.0
+        return torch.sum(jac_true_3d * close_dir, dim=-1) * 2.0
 
-        return jac_1d_mjw
-
-    # mjw的djac还没有支持，先用解析法
     @property
     def left_gripper_djac(self):
         """
-        基于平行连杆机构解析推导的开合方向 1D 雅可比 [nworld] 解析方法，根据夹爪构型自己写
+        基于平行连杆机构解析推导的开合方向 1D 雅可比
         """
-        # 获取所有环境的主动关节角度 [nworld]
-        q = wp.to_torch(self.mjw_data.qpos)[:, self.arm.joint_left_gripper_qpos_adrs[0]]
-        dq = wp.to_torch(self.mjw_data.qvel)[:, self.arm.joint_left_gripper_dof_adrs[0]]
+        # 纯内存切片，无新对象分配
+        q = self.qpos_torch[:, self.arm.joint_left_gripper_qpos_adrs[0]]
+        dq = self.qvel_torch[:, self.arm.joint_left_gripper_dof_adrs[0]]
 
-        # 2. 填入 XML 中的几何参数
-        theta_offset = 42.79 / 180 * torch.tensor(torch.pi, dtype=torch.float32, device=device)
-
-        # sqrt(0.037365 ** 2 + 0.040359 ** 2)
-        L = 0.055
-
-        # 3. 解析雅可比公式: J = Lx * sin(q) - Ly * cos(q)
-        # 乘以 2.0 是因为左右两指对称运动，总开合速度是单指的 2 倍
-        djac_1d = 2.0 * L * torch.cos(theta_offset - q) * dq
-
-        return djac_1d
+        return 2.0 * self.gripper_L * torch.cos(self.theta_offset - q) * dq
 
     # @property
     # def left_gripper_jac(self):
@@ -661,7 +582,6 @@ class PiBotEnv:
         """
         # 1. 映射传感器原始数据 [num_envs, nsensor_data]
         # 注意：mjw_data.sensordata 通常是按照 env 展开的
-        all_sensordata = wp.to_torch(self.mjw_data.sensordata)
 
         # 2. 获取传感器在 sensordata 数组中的起始地址
         # 建议在 __init__ 中预先存储：
@@ -670,8 +590,8 @@ class PiBotEnv:
 
         # 3. 提取数据
         # 每个力/力矩传感器占据连续 3 个 float 空间
-        F_eef = all_sensordata[:, f_adr: f_adr + 3]  # [num_envs, 3]
-        T_eef = all_sensordata[:, t_adr: t_adr + 3]  # [num_envs, 3]
+        F_eef = self.sensordata_torch[:, f_adr: f_adr + 3]  # [num_envs, 3]
+        T_eef = self.sensordata_torch[:, t_adr: t_adr + 3]  # [num_envs, 3]
 
         # 4. 水平拼接 [num_envs, 6]
         return torch.cat([F_eef, T_eef], dim=-1)
@@ -685,16 +605,14 @@ class PiBotEnv:
         # 1. 提取 Site 旋转矩阵 [num_envs, 3, 3]
         # site_id 建议预先在 __init__ 中获取
         site_id = self.arm.wrench_site_left_ids[0]
-        all_site_xmat = wp.to_torch(self.mjw_data.site_xmat)
         # 重塑并提取特定 site 的旋转矩阵
-        xmat = all_site_xmat.view(self.num_envs, -1, 3, 3)[:, site_id, :, :]
+        xmat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)[:, site_id, :, :]
 
         # 2. 提取原始力/力矩数据 [num_envs, 3]
-        all_sensordata = wp.to_torch(self.mjw_data.sensordata)
         f_adr = self.arm.F_sensor_left_adrs[0]
         t_adr = self.arm.T_sensor_left_adrs[0]
-        F_local = all_sensordata[:, f_adr: f_adr + 3]
-        T_local = all_sensordata[:, t_adr: t_adr + 3]
+        F_local = self.sensordata_torch[:, f_adr: f_adr + 3]
+        T_local = self.sensordata_torch[:, t_adr: t_adr + 3]
 
         # 3. 执行空间坐标变换 (World = R * Local)
         # torch.matmul 支持 [N, 3, 3] @ [N, 3, 1] -> [N, 3, 1]
@@ -718,12 +636,11 @@ class PiBotEnv:
         # 2. 提取位置 (xpos)
         # Warp 映射出来的 site_xpos 通常是平铺的 [num_envs * n_sites, 3]
         # 我们将其重塑为 [num_envs, n_sites, 3] 后取对应的 site_id
-        all_pos = wp.to_torch(self.mjw_data.site_xpos).view(self.num_envs, -1, 3)
-        pos = all_pos[:, site_id, :]  # [num_envs, 3]
+        pos = self.site_xpos_torch[:, site_id, :]  # [num_envs, 3]
 
         # 3. 提取旋转矩阵 (xmat)
         # site_xmat 通常是 [num_envs * n_sites, 3, 3] 或 [num_envs * n_sites, 9]
-        all_mat = wp.to_torch(self.mjw_data.site_xmat).view(self.num_envs, -1, 3, 3)
+        all_mat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)
         mat = all_mat[:, site_id, :, :]  # [num_envs, 3, 3]
 
         # 4. 矩阵转四元数 (wxyz)
