@@ -1,397 +1,185 @@
 from developsuit.envs.pibotenv_left import PiBotEnv
-from developsuit.utils.transform_utils import *
 import matplotlib.pyplot as plt
-from collections import deque
+import numpy as np
 import time
 
 
-def grasp_stock():
-    step_max1 = 1500
-    step_max2 = 1500
-    step_max3 = 1000
-    step_max4 = 1500
-    step_max5 = 1500
-    step_max6 = 1500
-    step_max7 = 1500
-    step_max8 = 1500
-    step_per_ik = 10
-    f_grp = 45
+show_mode="show"
+show_mode="no_show"
 
+
+def grasp_stock():
+    # --- 配置参数 ---
+    step_per_ik = 10
     step_move_max = 0.0003
     arrive_threshold = 0.5e-4
-    dq_arrive = 1e-3
 
     my_env.init_env()
 
-    arm_x_list = []
-    target_q_list = []
-    target_x_list = []
-    arm_q_list = []
-    touch_force_list = []
-    xwrench_list = []
-    target_q = my_env.arm_qpos[0:7]
+    # 预分配 NumPy 存储空间 (比 List Append 更快更整洁)
+    max_total_steps = 12000
+    log_arm_q = np.zeros((max_total_steps, 7))
+    log_arm_x = np.zeros((max_total_steps, 7))
+    log_target_q = np.zeros((max_total_steps, 7))  # 7 维手臂 + 1 维夹爪
+    log_target_x = np.zeros((max_total_steps, 7))
+    log_touch_force = np.zeros((max_total_steps, 2))
+    log_xwrench = np.zeros((max_total_steps, 6))
+
+    # 状态变量
+    target_x = my_env.xpose[0].copy().reshape([-1])
+    target_arm_q = my_env.arm_qpos[0:7].copy()
+    target_q = np.hstack((target_arm_q, np.array([0.])))
+
     i_step_all = 0
-    dq_collect = deque(maxlen=10)
 
-    # 移动到毛料上方
-    target_x_end = my_env.grasp_pose + np.array([0., 0., 0.08, 0., 0., 0., 0.])
-    target_x = my_env.xpose[0].reshape([-1])
-    t_start = time.perf_counter()
-    steps_executed = 0
-    for ii in range(step_max1):
-        t_step_start = time.perf_counter()  # 单步开始计时
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
+    # ==============================================================
+    # 核心内部函数：利用 nonlocal 共享外部变量，取代冗余循环
+    # ==============================================================
+    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, f_grp=0, if_ik=True):
+        nonlocal i_step_all, target_x, target_q, target_arm_q
 
-        if ii % step_per_ik == 0:
-            if np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > step_per_ik * step_move_max:
-                target_x_pos = target_x[0:3] + (target_x_end[0:3] - target_x[0:3]) / np.linalg.norm(
-                    target_x_end[0:3] - target_x[0:3]) * step_per_ik * step_move_max
-                target_x_quat = target_x_end[3:7]
-                target_x = np.hstack((target_x_pos, target_x_quat))
-            elif np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > arrive_threshold:
-                target_x = target_x_end.copy()
+        t_start = time.perf_counter()
+        steps_executed = 0
+
+        for ii in range(max_steps):
+            t_step_start = time.perf_counter()
+            # 2. 插值规划与 IK计算
+            if ii % step_per_ik == 0 and if_ik:
+                diff = target_x_end[0:3] - target_x[0:3]
+                dist = np.linalg.norm(diff)
+                step_dist = step_per_ik * step_move_max
+
+                if dist > step_dist:
+                    new_pos = target_x[0:3] + (diff / (dist + 1e-8)) * step_dist
+                    target_x[0:3] = new_pos
+                    target_x[3:7] = target_x_end[3:7]
+                elif dist > arrive_threshold:
+                    target_x = target_x_end.copy()
+
+                # 调用 NumPy 版解析 IK
+                target_arm_q = my_env.ikine_analytical_left(target_x)
+
+            # 拼接目标关节角 (手臂 + 夹爪)
+            target_q = np.hstack((target_arm_q, np.array([gripper_val])))
+
+            # 3. 执行控制与物理步进
+            if use_touch_ctrl:
+                my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
             else:
-                break
+                my_env.ctrl(joints=target_q)
 
-            target_arm_q = my_env.ikine_analytical_left(target_x)
-            target_q = np.hstack((target_arm_q, np.array([0.])))
+            my_env.physics_step()
 
-        my_env.ctrl(joints=target_q)
-        my_env.physics_step()
-        i_step_all += 1
+            # 4. 记录数据
+            if i_step_all < max_total_steps:
+                log_arm_q[i_step_all] = my_env.arm_qpos[0:7].reshape([-1])
+                log_arm_x[i_step_all] = my_env.xpose[0].reshape([-1])
+                log_target_q[i_step_all] = target_q.reshape([-1])
+                log_target_x[i_step_all] = target_x.reshape([-1])
+                log_touch_force[i_step_all] = my_env.left_touch_force
+                log_xwrench[i_step_all] = my_env.xwrench_eef_left
 
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        pass
+                i_step_all += 1
 
-        # --- 单步帧率监测 ---
-        steps_executed += 1
-        t_step_end = time.perf_counter()
-        # step_fps: 每秒处理多少个 Step (频率)
-        step_fps = 1.0 / (t_step_end - t_step_start)
-        # 实际总吞吐量 (所有环境产生的总步数/秒)
-        total_throughput = step_fps
+            # --- 单步帧率监测 ---
+            steps_executed += 1
+            t_step_end = time.perf_counter()
+            step_fps = 1.0 / (t_step_end - t_step_start)
 
-        if ii % 50 == 0:  # 降低输出频率，避免打印日志本身拖慢仿真
-            print(f"[SubStep {ii}] Step Hz: {step_fps:.1f} | Total FPS (all envs): {total_throughput:.1f}")
+            if ii > 0 and ii % 100 == 0:
+                print(f"[SubStep {ii}] Step Hz: {step_fps:.1f}")
 
-    # --- 阶段汇总监测 ---
-    t_end = time.perf_counter()
-    duration = t_end - t_start
-    avg_step_fps = steps_executed / duration
-    avg_throughput = steps_executed / duration
+        # --- 阶段汇总 ---
+        duration = time.perf_counter() - t_start
+        avg_step_fps = steps_executed / duration if duration > 0 else 0
+        print("-" * 50)
+        print(f"Stage Finished in {duration:.2f}s | Steps: {steps_executed} | Avg Hz: {avg_step_fps:.2f}")
+        print("-" * 50)
 
-    print("-" * 50)
-    print(f"Move Task Finished in {duration:.2f}s")
-    print(f"Total Steps: {steps_executed} | Envs: {1}")
-    print(f"Average Step Rate: {avg_step_fps:.2f} Hz")
-    print(f"Total Throughput (FPS): {avg_throughput:.2f} frames/sec")
-    print("-" * 50)
+    # --- 执行任务阶段 (极其清爽的编排) ---
 
-    # 移动到毛料侧方
-    for ii in range(step_max2):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
+    # 1. 移动到毛料上方
+    print("1. Starting to move above stock...")
+    target_end = my_env.grasp_pose + np.array([0., 0., 0.08, 0., 0., 0., 0.])
+    sub_step_move(target_end, 1500, gripper_val=0.0)
 
-        if ii % step_per_ik == 0:
-            target_x_end = my_env.grasp_pose.copy()
-            arm_end = my_env.xpos[0, :]
-            if np.linalg.norm(target_x_end[0:3] - arm_end) > step_per_ik * step_move_max:
-                target_x_pos = arm_end + (target_x_end[0:3] - arm_end) / np.linalg.norm(
-                    target_x_end[0:3] - arm_end) * step_per_ik * step_move_max
-                target_x_quat = target_x_end[3:7]
-                target_x = np.hstack((target_x_pos, target_x_quat))
-            else:
-                target_x = target_x_end.copy()
+    # 2. 移动到毛料侧方 (接近)
+    print("2. Reached above stock, starting to move to the side...")
+    target_end = my_env.grasp_pose.copy()
+    sub_step_move(target_end, 800, gripper_val=0.0)
 
-            target_arm_q = my_env.ikine_analytical_left(target_x)
-            target_q = np.hstack((target_arm_q, np.array([0.])))
+    # 3. 夹取 (原地动作)
+    print("3. Reached side of stock, starting to grasp...")
+    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, f_grp=10, if_ik=False)
+    sub_step_move(target_end, 200, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45, if_ik=False)
 
-        my_env.ctrl(joints=target_q)
-        my_env.physics_step()
-        i_step_all += 1
+    # 4. 拿起
+    print("4. Grasped stock, starting to lift...")
+    target_end = my_env.xpose[0].reshape([-1]) + np.array([0., 0., 0.08, 0., 0., 0., 0.])
+    sub_step_move(target_end, 800, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        pass
+    # 5. 移动到插入点上方
+    print("5. Lifted stock, moving above insertion point...")
+    target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
+    sub_step_move(target_end, 1500, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
-    # 夹取
-    for ii in range(step_max3):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
+    # 6. 移动到插入点
+    print("6. Reached above insertion point, moving down to insert...")
+    target_end = my_env.insert_pose.copy()
+    sub_step_move(target_end, 600, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
-        target_q = np.hstack((target_arm_q, np.array([-1.5])))
+    # 7. 松手
+    print("7. Reached insertion point, starting to release...")
+    sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
 
-        # my_env.ctrl_left(joints=target_q)
-        my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
+    # 8. 移动到上方 (回撤)
+    print("8. Released stock, moving up for retreat...")
+    target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
+    sub_step_move(target_end, 600, gripper_val=0.0)
 
-        my_env.physics_step()
-        i_step_all += 1
+    print("\nTask completed, plotting results...")
 
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        if ii == 900:
-            aaa = my_env.wrench_eef_left
-            aaaa = 1
-        pass
-
-    # 拿起
-    target_x_end = my_env.xpose[0].reshape([-1]) + np.array([0., 0., 0.08, 0., 0., 0., 0.])
-    target_x = my_env.xpose[0].reshape([-1])
-    for ii in range(step_max4):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
-
-        if ii % step_per_ik == 0:
-            if np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > step_per_ik * step_move_max:
-                target_x_pos = target_x[0:3] + (target_x_end[0:3] - target_x[0:3]) / np.linalg.norm(
-                    target_x_end[0:3] - target_x[0:3]) * step_per_ik * step_move_max
-                target_x_quat = target_x_end[3:7]
-                target_x = np.hstack((target_x_pos, target_x_quat))
-            else:
-                target_x = target_x_end.copy()
-
-            target_arm_q = my_env.ikine_analytical_left(target_x)
-
-        target_q = np.hstack((target_arm_q, np.array([-1.5])))
-
-        # my_env.ctrl_left(joints=target_q)
-        # my_env.ctrl_left_grp_dn(joints=target_q, fd=3)
-        my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
-
-        my_env.physics_step()
-        i_step_all += 1
-
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        if ii == 1000:
-            aaaa = 1
-        pass
-
-    # 移动到插入点上方
-    target_x_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-    target_x = my_env.xpose[0].reshape([-1])
-    for ii in range(step_max5):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
-
-        if ii % step_per_ik == 0:
-            if np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > step_per_ik * step_move_max:
-                target_x_pos = target_x[0:3] + (target_x_end[0:3] - target_x[0:3]) / np.linalg.norm(
-                    target_x_end[0:3] - target_x[0:3]) * step_per_ik * step_move_max
-                target_x_quat = target_x_end[3:7]
-                target_x = np.hstack((target_x_pos, target_x_quat))
-            elif np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > arrive_threshold:
-                target_x = target_x_end.copy()
-            else:
-                break
-
-            target_arm_q = my_env.ikine_analytical_left(target_x)
-
-        target_q = np.hstack((target_arm_q, np.array([-1.5])))
-
-        # my_env.ctrl_left(joints=target_q)
-        my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
-
-        my_env.physics_step()
-        i_step_all += 1
-
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        if ii == 1000:
-            aaaa = 1
-        pass
-
-    # # 移动到插入点
-    target_x_end = my_env.insert_pose
-    target_x = my_env.xpose[0].reshape([-1])
-    for ii in range(step_max6):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
-
-        if ii % step_per_ik == 0:
-            if np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > step_per_ik * step_move_max:
-                target_x_pos = target_x[0:3] + (target_x_end[0:3] - target_x[0:3]) / np.linalg.norm(
-                    target_x_end[0:3] - target_x[0:3]) * step_per_ik * step_move_max
-                target_x_quat = target_x_end[3:7]
-                target_x = np.hstack((target_x_pos, target_x_quat))
-            elif np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > arrive_threshold:
-                target_x = target_x_end.copy()
-            else:
-                break
-
-            target_arm_q = my_env.ikine_analytical_left(target_x)
-
-        target_q = np.hstack((target_arm_q, np.array([-1.5])))
-
-        # my_env.ctrl_left(joints=target_q)
-        my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
-
-        my_env.physics_step()
-        i_step_all += 1
-
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        if ii == 1000:
-            aaaa = 1
-        pass
-
-    # 松手
-    for ii in range(step_max7):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
-
-        target_q = np.hstack((target_arm_q, np.array([0.])))
-
-        my_env.ctrl(joints=target_q)
-
-        my_env.physics_step()
-        i_step_all += 1
-
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        if ii == 900:
-            aaa = my_env.wrench_eef_left
-            aaaa = 1
-        pass
-
-    # 移动到插入点上方（不拿物块）
-    target_x_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-    target_x = my_env.xpose[0].reshape([-1])
-    for ii in range(step_max8):
-        if all(dq < dq_arrive for dq in dq_collect) and len(dq_collect) > 0:
-            dq_collect.clear()
-            break
-
-        if ii % step_per_ik == 0:
-            if np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > step_per_ik * step_move_max:
-                target_x_pos = target_x[0:3] + (target_x_end[0:3] - target_x[0:3]) / np.linalg.norm(
-                    target_x_end[0:3] - target_x[0:3]) * step_per_ik * step_move_max
-                target_x_quat = target_x_end[3:7]
-                target_x = np.hstack((target_x_pos, target_x_quat))
-            elif np.linalg.norm(target_x_end[0:3] - target_x[0:3]) > arrive_threshold:
-                target_x = target_x_end.copy()
-            else:
-                break
-
-            target_arm_q = my_env.ikine_analytical_left(target_x)
-
-        target_q = np.hstack((target_arm_q, np.array([0.])))
-
-        my_env.ctrl(joints=target_q)
-
-        my_env.physics_step()
-        i_step_all += 1
-
-        arm_q_list.append(my_env.arm_qpos[0:7].reshape([-1]))
-        arm_x_list.append(my_env.xpose[0].reshape([-1]))
-        target_q_list.append(target_q.reshape([-1]))
-        target_x_list.append(target_x.reshape([-1]))
-        touch_force_list.append(my_env.left_touch_force)
-        xwrench_list.append(my_env.xwrench_eef_left)
-        dq_collect.append(np.linalg.norm(my_env.arm_qvel))
-        if ii == 1000:
-            aaaa = 1
-        pass
-
-    arm_q_list = np.vstack(arm_q_list)
-    arm_x_list = np.vstack(arm_x_list)
-    target_q_list = np.vstack(target_q_list)
-    target_x_list = np.vstack(target_x_list)
-    touch_force_list = np.vstack(touch_force_list)
-    xwrench_list = np.vstack(xwrench_list)
-
-    plot_results(arm_q_list, arm_x_list, target_q_list, target_x_list, touch_force_list, xwrench_list)
+    # 切片取实际有效的数据进行绘图
+    idx = slice(0, i_step_all)
+    plot_results(log_arm_q[idx], log_arm_x[idx], log_target_q[idx], log_target_x[idx],
+                 log_touch_force[idx], log_xwrench[idx])
 
 
-def plot_results(arm_q_list, arm_x_list, target_q_list, target_x_list, touch_force_list, xwrench_list):
-    # 1. 堆叠数据
-    arm_q = np.vstack(arm_q_list)
-    arm_x = np.vstack(arm_x_list)
-    target_q = np.vstack(target_q_list)
-    target_x = np.vstack(target_x_list)
-    touch_force = np.vstack(touch_force_list)
-    xwrench = np.vstack(xwrench_list)
+def plot_results(arm_q, arm_x, target_q, target_x, touch_force, xwrench):
+    # 因为输入已经是拼接好的 NumPy 数组，直接画图即可
+    print("Max Joint Error (deg):", np.max(target_q[-1, 0:7] - arm_q[-1, 0:7]) / np.pi * 180)
 
-    # 打印最后一个时间步的最大关节角误差 (转为角度)
-    print("Max Joint Error (deg):", np.max(target_q[-1, :] - arm_q[-1, 0:7]) / m.pi * 180)
-
-    # 2. 绘图逻辑 (2x2 子图)
     fig, axes = plt.subplots(2, 2, figsize=(12, 8))
 
     # 图 1: 位姿误差 (Pose Error)
     for i in range(3):
-        axes[0, 0].plot(target_x[:, i] - arm_x[:, i], label=str(i))
-    axes[0, 0].set_title("Pose Error")
+        axes[0, 0].plot(target_x[:, i] - arm_x[:, i], label=f'Dim {i}')
+    axes[0, 0].set_title("Pose Error (m)")
     axes[0, 0].legend(frameon=False)
 
     # 图 2: 关节角误差 (Joint Error)
     for i in range(7):
-        axes[0, 1].plot(target_q[:, i] - arm_q[:, i], label=str(i))
-    axes[0, 1].set_title("Joint Error")
+        axes[0, 1].plot(target_q[:, i] - arm_q[:, i], label=f'J {i}')
+    axes[0, 1].set_title("Joint Error (rad)")
     axes[0, 1].legend(frameon=False)
 
     # 图 3: 接触力 (Touch Force)
     for i in range(2):
-        axes[1, 0].plot(touch_force[:, i], label=str(i))
+        axes[1, 0].plot(touch_force[:, i], label=f'Touch {i}')
     axes[1, 0].set_title("Touch Force")
     axes[1, 0].legend(frameon=False)
 
     # 图 4: 世界系力矩/力 (World Wrench)
     for i in range(6):
-        axes[1, 1].plot(xwrench[:, i], label=str(i))
+        axes[1, 1].plot(xwrench[:, i], label=f'Wrench {i}')
     axes[1, 1].set_title("World Wrench")
     axes[1, 1].legend(frameon=False)
 
-    # 自动调整布局并显示
     plt.tight_layout()
     plt.show()
 
-if __name__=="__main__":
-    # 初始化机械臂关节控制程序
-    my_env = PiBotEnv(show_mode="show", timestep_control=0.01)
 
+if __name__ == "__main__":
+    # 初始化机械臂关节控制程序
+    my_env = PiBotEnv(show_mode=show_mode, timestep_control=0.01)
     grasp_stock()

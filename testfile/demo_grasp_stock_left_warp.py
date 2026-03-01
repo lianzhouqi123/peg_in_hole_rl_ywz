@@ -5,11 +5,11 @@ import time
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 if_plot = False
+if_plot = True
 if_test_time = False
 
 def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     # --- 配置参数 ---
-    f_grp = 45.0
     step_per_ik = 10
     step_move_max = 0.0003
 
@@ -33,7 +33,7 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     peak_ncon_max = 0
     peak_nefc_max = 0
 
-    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, if_ik=True):
+    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, f_grp=0, if_ik=True):
         nonlocal global_step, target_x, target_q, peak_ncon_max, peak_nefc_max # “不要在 sub_step_move 里面新建这四个局部变量，我要用的就是外面 grasp_stock_torch 函数里定义的那四个。我对它们做的任何修改（比如步数增加、状态更新），都要真实地反映到外层去。”
 
         # --- 初始化监测变量 ---
@@ -180,25 +180,26 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     print("Reached side of stock, starting to grasp...\n")
 
     # 3. 夹取 (原地动作)
-    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, if_ik=False)
+    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, f_grp=10, if_ik=False)
+    sub_step_move(target_end, 200, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45, if_ik=False)
 
     print("Grasped stock, starting to lift...\n")
 
     # 4. 拿起
     target_end = my_env.xpose_left.clone() + torch.tensor([0., 0., 0.08, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 800, gripper_val=-1.5, use_touch_ctrl=True)
+    sub_step_move(target_end, 800, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
     print("Lifted stock, starting to move above insertion point...\n")
 
     # 5. 移动到插入点上方
     target_end = my_env.insert_pose + torch.tensor([0., 0., 0.1, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 1500, gripper_val=-1.5, use_touch_ctrl=True)
+    sub_step_move(target_end, 1500, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
     print("Reached above insertion point, starting to move down to insert...\n")
 
     # 6. 移动到插入点
     target_end = my_env.insert_pose.clone()
-    sub_step_move(target_end, 800, gripper_val=-1.5, use_touch_ctrl=True)
+    sub_step_move(target_end, 600, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
     print("Reached insertion point, starting to release...\n")
 
@@ -209,7 +210,7 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
 
     # 8. 移动到上方 (回撤)
     target_end = my_env.insert_pose + torch.tensor([0., 0., 0.1, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 1500, gripper_val=0.0)
+    sub_step_move(target_end, 600, gripper_val=0.0)
 
     print("Task completed, starting to plot results...\n")
 

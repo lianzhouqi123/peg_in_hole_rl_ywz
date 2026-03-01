@@ -196,8 +196,8 @@ class PiBotEnv:
         self.arm_control_flag = True
 
     def touch_ctrl(self, joints, de, fd):
-        target_grp_ddq = self.zk_controller.update(de, fd, self.left_touch_force, self.left_gripper_jac_physics,
-                                                   self.left_gripper_djac_physics, self.grp_distance, self.arm_qvel[6])
+        target_grp_ddq = self.zk_controller.update(de, fd, self.left_touch_force, self.left_gripper_jac,
+                                                   self.left_gripper_djac, self.grp_distance, self.arm_qvel[6])
 
         joints_ctrl = joints.reshape([-1])[0:7]
 
@@ -531,6 +531,31 @@ class PiBotEnv:
         djac_1d *= 2.0  # 两个爪子
 
         return djac_1d
+
+    @property
+    def left_gripper_jac(self):
+        """
+        基于平行连杆机构解析推导的开合方向 1D 雅可比 [nworld] 解析方法
+        """
+        q = self.physics.bind(self.arm.joint_left_grippers).qpos
+
+        theta_offset = 42.79 / 180.0 * np.pi
+        gripper_L = 0.055
+
+        return -2.0 * gripper_L * np.sin(theta_offset - q)
+
+    @property
+    def left_gripper_djac(self):
+        """
+        基于平行连杆机构解析推导的开合方向 1D 雅可比
+        """
+        q = self.physics.bind(self.arm.joint_left_grippers).qpos
+        dq = self.physics.bind(self.arm.joint_left_grippers).qvel
+
+        theta_offset = 42.79 / 180.0 * np.pi
+        gripper_L = 0.055
+
+        return 2.0 * gripper_L * np.cos(theta_offset - q) * dq
 
     @property
     def wrench_eef_left_raw(self):
