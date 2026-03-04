@@ -219,7 +219,7 @@ def rm65_analytical_ik_torch(
         valid_mask &= in_limits
 
     # 将无效的分支填充为 NaN
-    sols = torch.where(valid_mask.unsqueeze(-1), sols, torch.tensor(torch.nan, device=device, dtype=dtype))
+    sols = torch.where(valid_mask.unsqueeze(-1), sols, float('nan'))
 
     # 恢复原有的 Batch 维度
     return sols.reshape(*batch_shape, 8, 6)
