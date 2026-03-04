@@ -183,7 +183,14 @@ class PiBotEnv:
         self.theta_offset = 42.79 / 180.0 * torch.pi
         self.gripper_L = 0.055
 
-        # ✅ 新增预分配：不要在循环里创建 Tensor
+        # 🚀 [新增 1]: 预存所有用于切片 (slice) 的标量索引为 Python 普通 int
+        # 严禁在切片边界处使用 GPU Tensor，否则会引发严重的强制 CPU 同步！
+        self._f_adr = int(self.arm.F_sensor_left_adrs[0])
+        self._t_adr = int(self.arm.T_sensor_left_adrs[0])
+        self._gyro_adrs = [int(adr) for adr in self.arm.base_gyro_sensor_adrs]
+
+        # 🚀 [新增 2]: 为 Warp 的物理引擎准备 CUDA Graph
+        self._mjw_graph = None
         self.ik_batch_idx = torch.arange(self.num_envs, device=device)
 
     def render(self):
@@ -247,9 +254,17 @@ class PiBotEnv:
         self.controller.run(joints.reshape([self.num_envs, 7]), target_ddq_grp=target_grp_ddq, grp_joint_id=6)
 
     def step(self):
-        # 物理系统执行
-        for ii in range(self.num_micro_steps):
-            mjw.step(self.mjw_model, self.mjw_data)
+        # 🚀 物理系统执行 (引入 Warp 原生 CUDA Graph，彻底消除 EPYC 发射开销)
+        if self._mjw_graph is None:
+            # 首次执行：捕获并录制物理计算图
+            wp.capture_begin()
+            for ii in range(self.num_micro_steps):
+                mjw.step(self.mjw_model, self.mjw_data)
+            self._mjw_graph = wp.capture_end()
+
+        # 之后每步：直接一键回放计算图，CPU 实现 0 开销
+        wp.capture_launch(self._mjw_graph)
+
         self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
                                 + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
         self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
@@ -354,33 +369,6 @@ class PiBotEnv:
         # 提取特定 site 并重塑为 3x3 矩阵
         mats = self.site_xmat_torch[:, self.arm.base_site_ids[0], :].view(self.num_envs, 3, 3)
         return mats
-
-    @property
-    def base_omega(self):
-        """
-        将所有环境、所有基座传感器的角速度转换到世界坐标系
-        返回形状: [nworld, num_sensors, 3]
-        """
-        # 1. 提取传感器数据 (假设你已经有了 gyro_sensor_adr 列表)
-        # sensordata 是一维展开的，我们需要根据 adr 提取  # [nworld, nsensor_data]
-
-        # 假设每个陀螺仪占据连续 3 位 (x, y, z)
-        # gyro_data 形状: [nworld, num_sensors, 3]
-        gyro_data = torch.stack([
-            self.sensordata_torch[:, adr: adr + 3] for adr in self.arm.base_gyro_sensor_adrs
-        ], dim=1)
-
-        # 2. 提取对应的 Site 旋转矩阵 [nworld, num_sensors, 3, 3]
-        # 使用之前提到的 .view(-1, 3, 3) 技巧
-        base_mats = self.site_xmat_torch[:, self.arm.base_site_ids, :].view(self.num_envs, -1, 3, 3)
-
-        # 3. 批量矩阵乘法 (BMM)
-        # 公式: omega_world = R_base * omega_local
-        # gyro_data 需要增加一个维度变成 [Batch, num_sensors, 3, 1] 才能做矩阵乘法
-        omega_world = torch.matmul(base_mats, gyro_data.unsqueeze(-1))
-
-        # 移除最后一个多余维度，返回 [nworld, num_sensors, 3]
-        return omega_world.squeeze(-1)
 
     @property
     def left_touch_force(self):
@@ -535,54 +523,31 @@ class PiBotEnv:
 
     @property
     def wrench_eef_left_raw(self):
-        """
-        获取左手末端执行器的力/力矩传感器数据 (Batch 版)
-        返回形状: [num_envs, 6] (Fx, Fy, Fz, Tx, Ty, Tz)
-        """
-        # 1. 映射传感器原始数据 [num_envs, nsensor_data]
-        # 注意：mjw_data.sensordata 通常是按照 env 展开的
-
-        # 2. 获取传感器在 sensordata 数组中的起始地址
-        # 建议在 __init__ 中预先存储：
-        f_adr = self.arm.F_sensor_left_adrs[0]
-        t_adr = self.arm.T_sensor_left_adrs[0]
-
-        # 3. 提取数据
-        # 每个力/力矩传感器占据连续 3 个 float 空间
-        F_eef = self.sensordata_torch[:, f_adr: f_adr + 3]  # [num_envs, 3]
-        T_eef = self.sensordata_torch[:, t_adr: t_adr + 3]  # [num_envs, 3]
-
-        # 4. 水平拼接 [num_envs, 6]
+        # 🚀 使用纯 int 进行切片，完全消除隐式同步
+        F_eef = self.sensordata_torch[:, self._f_adr: self._f_adr + 3]
+        T_eef = self.sensordata_torch[:, self._t_adr: self._t_adr + 3]
         return torch.cat([F_eef, T_eef], dim=-1)
 
     @property
     def xwrench_eef_left_raw(self):
-        """
-        将左手末端力/力矩从本地坐标系转换到世界坐标系 (Batch 版)
-        返回形状: [num_envs, 6]
-        """
-        # 1. 提取 Site 旋转矩阵 [num_envs, 3, 3]
-        # site_id 建议预先在 __init__ 中获取
         site_id = self.arm.wrench_site_left_ids[0]
-        # 重塑并提取特定 site 的旋转矩阵
         xmat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)[:, site_id, :, :]
-
-        # 2. 提取原始力/力矩数据 [num_envs, 3]
-        f_adr = self.arm.F_sensor_left_adrs[0]
-        t_adr = self.arm.T_sensor_left_adrs[0]
-        F_local = self.sensordata_torch[:, f_adr: f_adr + 3]
-        T_local = self.sensordata_torch[:, t_adr: t_adr + 3]
-
-        # 3. 执行空间坐标变换 (World = R * Local)
-        # torch.matmul 支持 [N, 3, 3] @ [N, 3, 1] -> [N, 3, 1]
-        # 或者利用 unsqueeze/squeeze 简化：
+        # 🚀 同上，使用 int 切片
+        F_local = self.sensordata_torch[:, self._f_adr: self._f_adr + 3]
+        T_local = self.sensordata_torch[:, self._t_adr: self._t_adr + 3]
         xF = torch.matmul(xmat, F_local.unsqueeze(-1)).squeeze(-1)
         xT = torch.matmul(xmat, T_local.unsqueeze(-1)).squeeze(-1)
+        return torch.cat([xF, xT], dim=-1)
 
-        # 4. 拼接结果 [num_envs, 6]
-        xwrench = torch.cat([xF, xT], dim=-1)
-
-        return xwrench
+    @property
+    def base_omega(self):
+        # 🚀 使用 int 列表
+        gyro_data = torch.stack([
+            self.sensordata_torch[:, adr: adr + 3] for adr in self._gyro_adrs
+        ], dim=1)
+        base_mats = self.site_xmat_torch[:, self.arm.base_site_ids, :].view(self.num_envs, -1, 3, 3)
+        omega_world = torch.matmul(base_mats, gyro_data.unsqueeze(-1))
+        return omega_world.squeeze(-1)
 
     @property
     def insert_pose(self):
