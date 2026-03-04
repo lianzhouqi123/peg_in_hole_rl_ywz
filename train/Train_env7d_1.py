@@ -13,8 +13,7 @@ from testfile.plot_eval_return import plot_eval_return
 from testfile.plot_eval_success_rate import plot_eval_success_rate
 from developsuit.DRL_utils.utils.MeadStd import *
 
-# 不同pre_train
-# 注意修改runner中的env
+
 run_mode = "train"
 run_mode = "test"
 

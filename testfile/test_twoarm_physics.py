@@ -1,4 +1,4 @@
-from developsuit.envs.pibotenv import PiBotEnv
+from developsuit.envs.pibot_base_env.pibotenv import PiBotEnv
 from developsuit.utils.transform_utils import *
 import matplotlib.pyplot as plt
 

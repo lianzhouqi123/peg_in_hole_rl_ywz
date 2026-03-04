@@ -218,9 +218,10 @@ class PiBotEnv:
             self._step_start = time.time()
 
     # 初始化环境
-    def reset(self):
-        arm_init_left = torch.tensor([90, -70, 70, 0., 80., 0., 0.], dtype=torch.float32,
-                                     device=device) / 180 * torch.pi
+    def reset(self, arm_init_left=None):
+        if arm_init_left is None:
+            arm_init_left = torch.tensor([90, -70, 70, 0., 80., 0., 0.], dtype=torch.float32,
+                                         device=device) / 180 * torch.pi
 
         stack_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107, ], dtype=torch.float32,
                                        device=device)

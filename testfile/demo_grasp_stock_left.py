@@ -1,4 +1,4 @@
-from developsuit.envs.pibotenv_left import PiBotEnv
+from developsuit.envs.pibot_base_env.pibotenv_left import PiBotEnv
 import matplotlib.pyplot as plt
 import numpy as np
 import time
@@ -6,6 +6,8 @@ import time
 
 show_mode="show"
 show_mode="no_show"
+if_plot = True
+# if_plot = False
 
 
 def grasp_stock():
@@ -14,7 +16,7 @@ def grasp_stock():
     step_move_max = 0.0003
     arrive_threshold = 0.5e-4
 
-    my_env.init_env()
+    my_env.reset()
 
     # 预分配 NumPy 存储空间 (比 List Append 更快更整洁)
     max_total_steps = 12000
@@ -35,7 +37,7 @@ def grasp_stock():
     # ==============================================================
     # 核心内部函数：利用 nonlocal 共享外部变量，取代冗余循环
     # ==============================================================
-    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, f_grp=0, if_ik=True):
+    def sub_step_move(target_x_end, max_steps, gripper_val, use_ctrl_touch=False, f_grp=0, if_ik=True):
         nonlocal i_step_all, target_x, target_q, target_arm_q
 
         t_start = time.perf_counter()
@@ -63,8 +65,8 @@ def grasp_stock():
             target_q = np.hstack((target_arm_q, np.array([gripper_val])))
 
             # 3. 执行控制与物理步进
-            if use_touch_ctrl:
-                my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
+            if use_ctrl_touch:
+                my_env.ctrl_touch(joints=target_q, de=0.06, fd=f_grp)
             else:
                 my_env.ctrl(joints=target_q)
 
@@ -110,23 +112,23 @@ def grasp_stock():
 
     # 3. 夹取 (原地动作)
     print("3. Reached side of stock, starting to grasp...")
-    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, f_grp=10, if_ik=False)
-    sub_step_move(target_end, 200, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45, if_ik=False)
+    sub_step_move(target_end, 400, gripper_val=-1.5, use_ctrl_touch=True, f_grp=10, if_ik=False)
+    sub_step_move(target_end, 200, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45, if_ik=False)
 
     # 4. 拿起
     print("4. Grasped stock, starting to lift...")
     target_end = my_env.xpose[0].reshape([-1]) + np.array([0., 0., 0.08, 0., 0., 0., 0.])
-    sub_step_move(target_end, 800, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    sub_step_move(target_end, 800, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
 
     # 5. 移动到插入点上方
     print("5. Lifted stock, moving above insertion point...")
     target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-    sub_step_move(target_end, 1500, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    sub_step_move(target_end, 1500, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
 
     # 6. 移动到插入点
     print("6. Reached above insertion point, moving down to insert...")
     target_end = my_env.insert_pose.copy()
-    sub_step_move(target_end, 600, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    sub_step_move(target_end, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
 
     # 7. 松手
     print("7. Reached insertion point, starting to release...")
@@ -140,9 +142,10 @@ def grasp_stock():
     print("\nTask completed, plotting results...")
 
     # 切片取实际有效的数据进行绘图
-    idx = slice(0, i_step_all)
-    plot_results(log_arm_q[idx], log_arm_x[idx], log_target_q[idx], log_target_x[idx],
-                 log_touch_force[idx], log_xwrench[idx])
+    if if_plot:
+        idx = slice(0, i_step_all)
+        plot_results(log_arm_q[idx], log_arm_x[idx], log_target_q[idx], log_target_x[idx],
+                     log_touch_force[idx], log_xwrench[idx])
 
 
 def plot_results(arm_q, arm_x, target_q, target_x, touch_force, xwrench):

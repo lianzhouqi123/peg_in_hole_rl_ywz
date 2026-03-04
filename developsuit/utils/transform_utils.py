@@ -497,23 +497,23 @@ def quat2axisangle(quat):
     Returns a unit vector direction scaled by its angle in radians.
 
     Args:
-        quat (np.array): (x,y,z,w) vec4 float angles
+        quat (np.array): (w,x,y,z) vec4 float angles
 
     Returns:
         np.array: (ax,ay,az) axis-angle exponential coordinates
     """
     # clip quaternion
-    if quat[3] > 1.0:
-        quat[3] = 1.0
-    elif quat[3] < -1.0:
-        quat[3] = -1.0
+    if quat[0] > 1.0:
+        quat[0] = 1.0
+    elif quat[0] < -1.0:
+        quat[0] = -1.0
 
-    den = np.sqrt(1.0 - quat[3] * quat[3])
+    den = np.sqrt(1.0 - quat[0] * quat[0])
     if math.isclose(den, 0.0):
         # This is (close to) a zero degree rotation, immediately return
         return np.zeros(3)
 
-    return (quat[:3] * 2.0 * math.acos(quat[3])) / den
+    return (quat[1:34] * 2.0 * math.acos(quat[0])) / den
 
 
 def axisangle2quat(vec):
@@ -524,7 +524,7 @@ def axisangle2quat(vec):
         vec (np.array): (ax,ay,az) axis-angle exponential coordinates
 
     Returns:
-        np.array: (x,y,z,w) vec4 float angles
+        np.array: (w,x,y,z) vec4 float angles
     """
     # Grab angle
     angle = np.linalg.norm(vec)
@@ -537,8 +537,8 @@ def axisangle2quat(vec):
     axis = vec / angle
 
     q = np.zeros(4)
-    q[3] = np.cos(angle / 2.0)
-    q[:3] = axis * np.sin(angle / 2.0)
+    q[0] = np.cos(angle / 2.0)
+    q[1:4] = axis * np.sin(angle / 2.0)
     return q
 
 

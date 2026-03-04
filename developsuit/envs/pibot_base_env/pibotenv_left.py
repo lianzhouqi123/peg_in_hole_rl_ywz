@@ -8,6 +8,7 @@ import mujoco.viewer
 import mujoco
 import math as m
 import time
+import os
 
 
 class Zk_Controller:
@@ -112,8 +113,8 @@ class PiBotEnv:
         self.num_actuators = len(self.actuators)
 
         (self.contact, self._viewer, self.physics, self.controller, self.bound_actuators,
-         self._step_start, self.cnt_permit_id) \
-            = None, None, None, None, None, None, None
+         self._step_start, self.cnt_permit_id, self.reset_data) \
+            = None, None, None, None, None, None, None, None
         self.physics_create()
         self.zk_controller = Zk_Controller(timestep=self.timestep_control)
         self.wrench_eef_left = np.zeros([6], dtype=np.float64)
@@ -170,22 +171,58 @@ class PiBotEnv:
                 time.sleep(time_until_next_step)
 
     # 初始化环境
-    def init_env(self):
-        # arm_init = np.array([0., 0., 0., 0., 0., 0., 0.]) / 180 * m.pi
-        arm_init = np.array([90, -70, 70, 0., 80., 0., 0. ]) / 180 * m.pi
+    def reset(self, if_reset_data=False):
+        if if_reset_data:
+            if self.reset_data is None:
+                raise "reset_data还未导入，请通过 self.load_environment_state(load_path) 导入"
+            # 0. 恢复物理核心状态 (位置和速度)
+            self.physics.set_state(self.reset_data['state_bytes'])
 
-        stack_pose_init = np.array([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107,])
+            # 1. 恢复电机力矩
+            if 'physics_ctrl' in self.reset_data:
+                self.physics.data.ctrl[:] = self.reset_data['physics_ctrl'][:]
 
-        # 重置物理系统，带入值
-        with self.physics.reset_context():
-            arm_init = arm_init.reshape([-1]).copy()
-            self.physics.bind(self.joints).qpos[:] = arm_init
-            self.physics.bind(self.stock_joint).qpos[:] = stack_pose_init
+            # =======================================================
+            # 【终极补丁】：把热启动缓存塞回给求解器！
+            # =======================================================
+            if 'qacc_warmstart' in self.reset_data:
+                self.physics.data.qacc_warmstart[:] = self.reset_data['qacc_warmstart'][:]
 
-            # 初始化控制标志
-            self.arm_control_flag = False
+            # 此时再调用 forward()，MuJoCo 的接触求解器就会看到 qacc_warmstart 里有值
+            # 它会立刻将其作为迭代起点（热启动），瞬间收敛出和连续运行完全一致的完美接触力！
+            self.physics.forward()
 
-        self.physics.step()
+            # 2. 恢复 Zk_Controller 及其他环境状态
+            if 'zk_omega' in self.reset_data:
+                self.zk_controller.omega = self.reset_data['zk_omega'].item()
+                self.zk_controller.T_touch_old = self.reset_data['zk_T_touch_old'].item()
+                self.zk_controller.flag_touch_current = self.reset_data['zk_flag_touch_current'].item()
+                self.zk_controller.T_touch_filtered = self.reset_data['zk_T_touch_filtered'].item()
+                self.zk_controller.ddq_last = self.reset_data['zk_ddq_last'].item()
+
+            if 'arm_integral' in self.reset_data:
+                self.controller.integral[:] = self.reset_data['arm_integral'][:]
+
+            if 'wrench_eef_left' in self.reset_data:
+                self.wrench_eef_left[:] = self.reset_data['wrench_eef_left'][:]
+                self.xwrench_eef_left[:] = self.reset_data['xwrench_eef_left'][:]
+        else:
+            # arm_init = np.array([0., 0., 0., 0., 0., 0., 0.]) / 180 * m.pi
+            arm_init = np.array([90, -70, 70, 0., 80., 0., 0. ]) / 180 * m.pi
+
+            stack_pose_init = np.array([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107,])
+
+            # 重置物理系统，带入值
+            with self.physics.reset_context():
+                arm_init = arm_init.reshape([-1]).copy()
+                self.physics.bind(self.joints).qpos[:] = arm_init
+                self.physics.bind(self.stock_joint).qpos[:] = stack_pose_init
+
+                # 初始化控制标志
+                self.arm_control_flag = False
+
+            self.physics.step()
+
         # 显示
         self.render()
 
@@ -195,11 +232,13 @@ class PiBotEnv:
         self.controller.run(joints.reshape([-1]))
         self.arm_control_flag = True
 
-    def touch_ctrl(self, joints, de, fd):
+    def ctrl_touch(self, joints, de, fd):
         target_grp_ddq = self.zk_controller.update(de, fd, self.left_touch_force, self.left_gripper_jac,
                                                    self.left_gripper_djac, self.grp_distance, self.arm_qvel[6])
 
-        joints_ctrl = joints.reshape([-1])[0:7]
+        joints = joints.reshape([-1])
+        joints_ctrl = np.zeros([self.num_joints])
+        joints_ctrl[:joints.shape[0]] = joints
 
         # 执行
         # max_arm_step = (self.arm_vel_max_sec * self._timestep).reshape([self.num_joints])
@@ -208,14 +247,27 @@ class PiBotEnv:
         self.controller.run(joints_ctrl.reshape([-1]), target_ddq_grp=target_grp_ddq, grp_joint_id=6)
         self.arm_control_flag = True
 
+    def ctrl_eef(self, pose_d, if_touch=False, de=0, fd_grp=0):
+        """
+        :param pose_d: [x, y, z, quat_w, quat_x, quat_y, quat_z]
+        :param if_touch:
+        :param de:期望夹爪闭合宽度
+        :param fd_grp:期望夹爪抓取力
+        :return:
+        """
+        joints = self.ikine_analytical_left(pose_d)
+        if if_touch:
+            self.ctrl_touch(joints, de, fd_grp)
+        else:
+            self.ctrl(joints)
+
     def physics_step(self):
         time0 = self.physics.data.time + 0
 
         # 如果没被控过，则全给0
         if not self.arm_control_flag:
-            # joint_arm_step = np.zeros(self.num_joints)
-            # self.arm_controller.run(joint_arm_step)
-            self.bound_actuators.ctrl[:] = self.arm_qpos[:]
+            joint_arm_step = np.zeros(self.num_joints)
+            self.controller.run(joint_arm_step)
         # 被控标志清零
         self.arm_control_flag = False
 
@@ -230,6 +282,47 @@ class PiBotEnv:
         # 显示
         self.render()
         # time.sleep(0.01)
+
+    def save_environment_state(self, save_path):
+        """
+        保存当前仿真状态（包含外部控制指令与底层求解器热启动缓存）
+        """
+        state_bytes = self.physics.get_state()
+
+        extra_data = {
+            'time': self.physics.time(),
+            'state_bytes': state_bytes,
+
+            # 1. 外部控制指令
+            'physics_ctrl': self.physics.data.ctrl.copy(),
+
+            # =======================================================
+            # 【终极补丁】：保存 MuJoCo 求解器的热启动缓存！
+            # =======================================================
+            'qacc_warmstart': self.physics.data.qacc_warmstart.copy(),
+
+            # 2. Zk_Controller 状态
+            'zk_omega': float(np.asarray(self.zk_controller.omega).item()),
+            'zk_T_touch_old': float(np.asarray(self.zk_controller.T_touch_old).item()),
+            'zk_flag_touch_current': bool(np.asarray(self.zk_controller.flag_touch_current).item()),
+            'zk_T_touch_filtered': float(np.asarray(self.zk_controller.T_touch_filtered).item()),
+            'zk_ddq_last': float(np.asarray(getattr(self.zk_controller, 'ddq_last', 0.0)).item()),
+
+            # 3. 控制器积分与滤波状态
+            'arm_integral': self.controller.integral.copy(),
+            'wrench_eef_left': self.wrench_eef_left.copy(),
+            'xwrench_eef_left': self.xwrench_eef_left.copy()
+        }
+
+        np.savez(save_path, **extra_data)
+
+    def load_environment_state(self, load_path):
+        if not os.path.exists(load_path):
+            raise FileNotFoundError(f"找不到状态文件: {load_path}")
+
+        self.reset_data = np.load(load_path, allow_pickle=True)
+
+        self.reset(if_reset_data=True)
 
     @property
     def arm_qpos(self):

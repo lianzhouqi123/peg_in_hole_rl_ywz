@@ -1,4 +1,4 @@
-from developsuit.envs.pibotenv_left_warp import PiBotEnv
+from developsuit.envs.pibot_base_env.pibotenv_left_warp import PiBotEnv
 from developsuit.utils.transform_utils_torch import *
 import matplotlib.pyplot as plt
 import time
