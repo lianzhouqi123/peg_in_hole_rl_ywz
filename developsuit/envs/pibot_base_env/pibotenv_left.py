@@ -630,7 +630,7 @@ class PiBotEnv:
         """
         基于平行连杆机构解析推导的开合方向 1D 雅可比 [nworld] 解析方法
         """
-        q = self.physics.bind(self.arm.joint_left_grippers).qpos
+        q = np.array(self.physics.bind(self.arm.joint_left_grippers).qpos)[0]
 
         theta_offset = 42.79 / 180.0 * np.pi
         gripper_L = 0.055
@@ -642,8 +642,8 @@ class PiBotEnv:
         """
         基于平行连杆机构解析推导的开合方向 1D 雅可比
         """
-        q = self.physics.bind(self.arm.joint_left_grippers).qpos
-        dq = self.physics.bind(self.arm.joint_left_grippers).qvel
+        q = np.array(self.physics.bind(self.arm.joint_left_grippers).qpos)[0]
+        dq = np.array(self.physics.bind(self.arm.joint_left_grippers).qvel)[0]
 
         theta_offset = 42.79 / 180.0 * np.pi
         gripper_L = 0.055

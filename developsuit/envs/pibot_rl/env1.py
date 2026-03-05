@@ -53,63 +53,104 @@ class CartesianAdmittanceController:
 
 class AdmittanceOptimizer:
     """
-    在线导纳参数残差优化器 (纯 NumPy 实现)
-    为未来无缝切换 PyTorch 自动求导机制打好基础
+    在线导纳参数残差优化器 (终极版)
+    支持 6维 (平移K/D)、12维 (全空间K/D)、18维 (全空间M/K/D) 自由切换
     """
 
-    def __init__(self,
-                 dt=0.01,
-                 buffer_size=10,
-                 weight_w=0.4,
-                 bounds=(0.1, 5.0)):
+    def __init__(self, dt=0.01, buffer_size=10, weight_w=0.4,
+                 opt_dim=6, bounds_kd=(0.1, 5.0), bounds_m=(0.8, 1.2)):
+        """
+        :param opt_dim: 优化维度。
+                        - 6: 仅优化平移方向的 K (3维) 和 D (3维)
+                        - 12: 优化笛卡尔全空间的 K (6维) 和 D (6维)
+                        - 18: 严格对齐论文，优化全空间的 M_inv (6维), K (6维), D (6维)
+        :param bounds_kd: 刚度和阻尼的防爆边界 (允许缩放到 10% ~ 500%)
+        :param bounds_m: 质量逆矩阵的防爆边界 (必须极其严格，默认 80% ~ 120%)
+        """
         self.dt = dt
         self.buffer_size = buffer_size
         self.w = weight_w
-        self.bounds = bounds
+        self.opt_dim = opt_dim
 
-        # 记录真实受力的缓存 (Record)
+        if self.opt_dim not in [6, 12, 18]:
+            raise ValueError("opt_dim 必须是 6, 12 或 18！")
+
+        # ==========================================
+        # 1. 构建不同维度下的边界约束 (Bounds)
+        # ==========================================
+        self.lower_bound = np.zeros(self.opt_dim)
+        self.upper_bound = np.zeros(self.opt_dim)
+
+        if self.opt_dim == 6 or self.opt_dim == 12:
+            self.lower_bound[:] = bounds_kd[0]
+            self.upper_bound[:] = bounds_kd[1]
+        elif self.opt_dim == 18:
+            # 18维：前 6 维是 M_inv，必须套上严格的安全护栏
+            self.lower_bound[0:6] = bounds_m[0]
+            self.upper_bound[0:6] = bounds_m[1]
+            # 后 12 维是 K 和 D
+            self.lower_bound[6:18] = bounds_kd[0]
+            self.upper_bound[6:18] = bounds_kd[1]
+
+        # ==========================================
+        # 2. 物理回放环形缓存
+        # ==========================================
         self.force_buffer = np.zeros((buffer_size, 6))
+        self.e_buffer = np.zeros((buffer_size, 6))
+        self.edot_buffer = np.zeros((buffer_size, 6))
+
         self.current_idx = 0
         self.is_buffer_full = False
 
-        # 用于回放时的物理状态初值
-        self.e_init = np.zeros(6)
-        self.e_dot_init = np.zeros(6)
+        # 记忆保持：无论多少维，初始缩放比例全部为 1.0
+        self.current_u = np.ones(self.opt_dim)
 
     def update_force_buffer(self, f_ext, e_current, e_dot_current):
-        """记录力觉传感器的历史数据"""
+        """记录传感器历史数据，并同步记录产生该数据时的物理状态"""
         self.force_buffer[self.current_idx] = np.array(f_ext)
-        self.current_idx += 1
+        self.e_buffer[self.current_idx] = np.array(e_current)
+        self.edot_buffer[self.current_idx] = np.array(e_dot_current)
 
+        self.current_idx += 1
         if self.current_idx >= self.buffer_size:
             self.current_idx = 0
             self.is_buffer_full = True
 
-        if self.current_idx == 1:
-            self.e_init = np.array(e_current)
-            self.e_dot_init = np.array(e_dot_current)
-
-    def _simulate_forward(self, u_params, M_inv, K_base, D_base):
+    def _parse_scales(self, u_params):
         """
-        前向模拟函数 (未来在 PyTorch 中这就是你的 Forward Graph)
+        核心解耦方法：将 1D 的变长优化向量，安全地还原为 3 个标准的 6D 物理缩放系数
         """
-        scale_K = u_params[0:3]
-        scale_D = u_params[3:6]
+        scale_M_inv = np.ones(6)  # 默认不缩放质量
+        scale_K = np.ones(6)
+        scale_D = np.ones(6)
 
-        K_mod = np.zeros((6, 6))
-        D_mod = np.zeros((6, 6))
+        if self.opt_dim == 6:
+            scale_K[0:3] = u_params[0:3]
+            scale_D[0:3] = u_params[3:6]
+        elif self.opt_dim == 12:
+            scale_K[:] = u_params[0:6]
+            scale_D[:] = u_params[6:12]
+        elif self.opt_dim == 18:
+            scale_M_inv[:] = u_params[0:6]
+            scale_K[:] = u_params[6:12]
+            scale_D[:] = u_params[12:18]
 
-        # 应用缩放
-        np.fill_diagonal(K_mod[:3, :3], np.diag(K_base)[:3] * scale_K)
-        np.fill_diagonal(D_mod[:3, :3], np.diag(D_base)[:3] * scale_D)
-        np.fill_diagonal(K_mod[3:, 3:], np.diag(K_base)[3:])
-        np.fill_diagonal(D_mod[3:, 3:], np.diag(D_base)[3:])
+        return scale_M_inv, scale_K, scale_D
 
-        e = self.e_init.copy()
-        e_dot = self.e_dot_init.copy()
-        total_cost = 0.0
+    def _simulate_forward(self, u_params, M_inv_base, K_base, D_base):
+        """平行宇宙前向推演"""
+        scale_M_inv, scale_K, scale_D = self._parse_scales(u_params)
+
+        # 动态重构物理矩阵 (使用 np.diag 直接提取对角线并相乘)
+        Minv_mod = np.diag(np.diag(M_inv_base) * scale_M_inv)
+        K_mod = np.diag(np.diag(K_base) * scale_K)
+        D_mod = np.diag(np.diag(D_base) * scale_D)
 
         start_idx = self.current_idx if self.is_buffer_full else 0
+        e = self.e_buffer[start_idx].copy()
+        e_dot = self.edot_buffer[start_idx].copy()
+
+        total_cost = 0.0
         num_steps = self.buffer_size if self.is_buffer_full else self.current_idx
 
         for i in range(num_steps):
@@ -117,61 +158,58 @@ class AdmittanceOptimizer:
             f_ext_replay = self.force_buffer[idx]
 
             # 动力学离散积分
-            e_ddot = M_inv @ (f_ext_replay - D_mod @ e_dot - K_mod @ e)
+            e_ddot = Minv_mod @ (f_ext_replay - D_mod @ e_dot - K_mod @ e)
             e_dot += e_ddot * self.dt
             e += e_dot * self.dt
 
-            # 计算 Cost
             t = (i + 1) * self.dt
             cost_step = t * (self.w * np.linalg.norm(e) + (1 - self.w) * np.linalg.norm(e_dot)) * self.dt
             total_cost += cost_step
 
-        return total_cost
+        return total_cost * 1000.0  # 放大 Cost 防止浮点下溢出
 
-    def _compute_numerical_gradient(self, u_params, M_inv, K_base, D_base, eps=1e-4):
-        """
-        利用中心差分法计算数值梯度。
-        (未来切换到 PyTorch 时，这部分直接删掉，替换为 cost.backward())
-        """
+    def _compute_numerical_gradient(self, u_params, M_inv_base, K_base, D_base, eps=1e-4):
+        """数值梯度计算"""
         grad = np.zeros_like(u_params)
         for i in range(len(u_params)):
-            # +eps 向前走一步
             u_plus = u_params.copy()
             u_plus[i] += eps
-            cost_plus = self._simulate_forward(u_plus, M_inv, K_base, D_base)
+            cost_plus = self._simulate_forward(u_plus, M_inv_base, K_base, D_base)
 
-            # -eps 向后走一步
             u_minus = u_params.copy()
             u_minus[i] -= eps
-            cost_minus = self._simulate_forward(u_minus, M_inv, K_base, D_base)
+            cost_minus = self._simulate_forward(u_minus, M_inv_base, K_base, D_base)
 
-            # 计算该参数方向的偏导数
             grad[i] = (cost_plus - cost_minus) / (2 * eps)
-
         return grad
 
-    def optimize_parameters(self, M_inv, K_base, D_base, epochs=10, lr=0.05):
+    def optimize_parameters(self, M_inv_base, K_base, D_base, epochs=5, lr=0.1):
         """
-        基于梯度下降的自定义优化器 (无 Scipy 依赖)
+        基于梯度下降的自定义优化器
+        返回: 完整的 6D scale_M_inv, 6D scale_K, 6D scale_D
         """
-        if not self.is_buffer_full and self.current_idx < 3:
-            return np.ones(6)
+        if not self.is_buffer_full:
+            # 如果 Buffer 没满，直接解析当前的参数并返回
+            return self._parse_scales(self.current_u)
 
-        u = np.ones(6)  # 初始猜测：全为 1 的缩放倍数
-        min_bnd, max_bnd = self.bounds
+        u = self.current_u.copy()
 
-        # 标准的梯度下降训练循环
         for epoch in range(epochs):
-            # 1. 计算梯度 (未来用 torch.autograd 代替)
-            grad = self._compute_numerical_gradient(u, M_inv, K_base, D_base)
+            grad = self._compute_numerical_gradient(u, M_inv_base, K_base, D_base)
 
-            # 2. 梯度下降更新 (未来用 optimizer.step() 代替)
+            grad_norm = np.linalg.norm(grad)
+            if grad_norm > 1e-8:
+                grad = grad / grad_norm
+
             u = u - lr * grad
 
-            # 3. 施加物理边界约束 (Clip)
-            u = np.clip(u, min_bnd, max_bnd)
+            # 使用对应维度的独立安全护栏进行截断
+            u = np.clip(u, self.lower_bound, self.upper_bound)
 
-        return u
+        self.current_u = u.copy()
+
+        # 将一维优化变量解析为物理矩阵所需的尺度
+        return self._parse_scales(self.current_u)
 
 
 class Env1(PiBotEnv):

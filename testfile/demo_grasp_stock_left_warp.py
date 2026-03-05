@@ -7,7 +7,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 if_plot = False
 # if_plot = True
 if_test_time = False
-if_test_time = True
+# if_test_time = True
 
 def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
     # --- 配置参数 ---

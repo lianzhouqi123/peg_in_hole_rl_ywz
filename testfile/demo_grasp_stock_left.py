@@ -7,7 +7,7 @@ import time
 show_mode="show"
 show_mode="no_show"
 if_plot = True
-# if_plot = False
+if_plot = False
 
 
 def grasp_stock():
