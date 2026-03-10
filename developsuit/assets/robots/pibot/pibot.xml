@@ -85,8 +85,8 @@
         <geom name="vise_3_back" type="box" size="0.04 0.0165 0.011" pos="0 0.05605 0.2117" rgba="1 0 0 0" />
         <geom name="vise_4_front" type="mesh" mesh="vise_4" pos="0 0 0.2227" rgba="1 0 0 0" />
         <geom name="vise_4_back" type="mesh" mesh="vise_4" pos="0 0 0.2227" quat="0 0 0 1" rgba="1 0 0 0" />
-
-        <site name="insert_site" pos="0 0 0.2407" quat="0 -1 0 0" type="sphere" size="0.01" rgba="1 0 0 1" />
+<!--        接触面比底面高0.2007-->
+        <site name="insert_site" pos="0 0 0.2487" quat="0 -1 0 0" type="sphere" size="0.01" rgba="1 0 0 1" />
       </body >
     </body>
 

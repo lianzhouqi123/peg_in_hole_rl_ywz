@@ -111,6 +111,7 @@ class PiBotEnv:
         self.actuators = self.arm.actuators
         self.num_joints = len(self.joints)
         self.num_actuators = len(self.actuators)
+        self.vise_joints = self.arm.vise_joints
 
         (self.contact, self._viewer, self.physics, self.controller, self.bound_actuators,
          self._step_start, self.cnt_permit_id, self.reset_data) \
@@ -120,6 +121,7 @@ class PiBotEnv:
         self.wrench_eef_left = np.zeros([6], dtype=np.float64)
         self.xwrench_eef_left = np.zeros([6], dtype=np.float64)
         self.wrench_filter_coef = 0.01  # 越小越平滑
+        self.vise_open_dis = np.zeros([1])
 
         # 控制给入标志
         self.arm_control_flag = False
@@ -171,7 +173,13 @@ class PiBotEnv:
                 time.sleep(time_until_next_step)
 
     # 初始化环境
-    def reset(self, if_reset_data=False):
+    def reset(self, if_reset_data=False, if_vise_rdm=False):
+        # 随机化虎钳夹角 偏置已71mm，0.0035对应80mm
+        if if_vise_rdm:
+            self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0045)
+        else:
+            self.vise_open_dis = np.ones([2]) * 0.004055
+
         if if_reset_data:
             if self.reset_data is None:
                 raise "reset_data还未导入，请通过 self.load_environment_state(load_path) 导入"
@@ -187,6 +195,8 @@ class PiBotEnv:
             # =======================================================
             if 'qacc_warmstart' in self.reset_data:
                 self.physics.data.qacc_warmstart[:] = self.reset_data['qacc_warmstart'][:]
+
+            self.physics.bind(self.vise_joints).qpos[:] = self.vise_open_dis
 
             # 此时再调用 forward()，MuJoCo 的接触求解器就会看到 qacc_warmstart 里有值
             # 它会立刻将其作为迭代起点（热启动），瞬间收敛出和连续运行完全一致的完美接触力！
@@ -217,6 +227,7 @@ class PiBotEnv:
                 arm_init = arm_init.reshape([-1]).copy()
                 self.physics.bind(self.joints).qpos[:] = arm_init
                 self.physics.bind(self.stock_joint).qpos[:] = stack_pose_init
+                self.physics.bind(self.vise_joints).qpos[:] = self.vise_open_dis
 
                 # 初始化控制标志
                 self.arm_control_flag = False
@@ -256,10 +267,15 @@ class PiBotEnv:
         :return:
         """
         joints = self.ikine_analytical_left(pose_d)
+        if joints is None:
+            return False
+
         if if_touch:
             self.ctrl_touch(joints, de, fd_grp)
         else:
             self.ctrl(joints)
+
+        return True
 
     def physics_step(self):
         time0 = self.physics.data.time + 0
@@ -274,14 +290,18 @@ class PiBotEnv:
         # 物理系统执行
         while self.physics.data.time < time0 + self.timestep_control:
             self.physics.step()
-            self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
-                                    + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
-            self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
-                                    + (1 - self.wrench_filter_coef) * self.xwrench_eef_left)
+
+        # ==========================================
+        # 【致胜修复 1】：把滤波移出循环！
+        # 确保它的更新频率和 Warp 环境的 0.01s 绝对一致！
+        # ==========================================
+        self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
+                                + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
+        self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
+                                 + (1 - self.wrench_filter_coef) * self.xwrench_eef_left)
 
         # 显示
         self.render()
-        # time.sleep(0.01)
 
     def save_environment_state(self, save_path):
         """
@@ -426,6 +446,10 @@ class PiBotEnv:
     def left_touch_force(self):
         return np.array(self.physics.bind(self.arm.left_touch_sensors).sensordata).reshape([-1])
 
+    @property
+    def vise_touch(self):
+        return np.array(self.physics.bind(self.arm.vise_touch_sensors).sensordata).sum()
+
     # geom编号
     @property
     def geom_id(self):
@@ -462,7 +486,7 @@ class PiBotEnv:
         matd_base = mat2quat(self.base_xmat[0].T @ matd)
         target_arm_q_all = rm65_analytical_ik_quat(target_pos=xd_base, target_quat_wxyz=matd_base, d6_tcp_m=0.161 + 0.2)
         if target_arm_q_all is None:
-            raise "逆运动学求解失败"
+            return None
 
         diff = target_arm_q_all - self.arm_qpos[0:6]
         # 计算每行的欧氏距离：sqrt(Σ(diff_i²))

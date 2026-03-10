@@ -11,10 +11,10 @@ if_plot = True
 
 # 保存pre put状态
 if_save_env = True
-if_env_env = False
+# if_env_env = False
 env_save_path = f"../result/demo_grasp_stock_left/state_pre_put.npz"
 if_load_env = False
-if_load_env = True
+# if_load_env = True
 
 
 def grasp_stock():

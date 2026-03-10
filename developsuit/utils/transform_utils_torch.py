@@ -1,6 +1,6 @@
 """
 Utility functions of matrix and vector transformations (PyTorch version).
-Pure PyTorch implementation with zero CPU-GPU sync overhead.
+Pure PyTorch implementation with ZERO CPU-GPU sync overhead.
 
 NOTE: convention for quaternions is (w, x, y, z)
 """
@@ -11,6 +11,52 @@ import torch
 PI = torch.pi
 EPS = torch.finfo(torch.float32).eps * 4.0
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+
+def axisangle2quat(rotvec):
+    """
+    【新增】Batched 旋转向量转四元数 (wxyz)
+    输入: [..., 3]
+    输出: [..., 4]
+    """
+    rotvec = torch.as_tensor(rotvec, dtype=torch.float32, device=device)
+    angle = torch.norm(rotvec, dim=-1, keepdim=True)
+
+    # 防止除以 0 导致 NaN
+    axis = rotvec / (angle + 1e-6)
+    half_angle = angle * 0.5
+
+    q = torch.cat([torch.cos(half_angle), axis * torch.sin(half_angle)], dim=-1)
+
+    # 【极小角度保护】使用 torch.where 在 GPU 上处理，绝不使用 if angle < 1e-6 导致 CPU 同步
+    identity_q = torch.tensor([1.0, 0.0, 0.0, 0.0], dtype=torch.float32, device=device).expand_as(q)
+    return torch.where(angle < 1e-6, identity_q, q)
+
+
+def quat2axisangle(quat):
+    """
+    将四元数 [..., 4] (wxyz) 转换为角轴向量 [..., 3]
+    全 GPU 张量运算，防除零报错保护
+    """
+    # 强制归一化以防万一
+    norm = torch.norm(quat, dim=-1, keepdim=True)
+    quat = quat / torch.clamp(norm, min=1e-8)
+
+    w = quat[..., 0:1]
+    vec = quat[..., 1:4]
+
+    # 限制 w 在 [-1, 1] 之间防止 acos 产生 NaN
+    angle = 2.0 * torch.acos(torch.clamp(w, -1.0, 1.0))
+    sin_half = torch.sqrt(torch.clamp(1.0 - w * w, min=1e-8))
+
+    # 当角度极小时，防止除以 0，默认旋转轴为 X 轴
+    small_angle_mask = (sin_half < 1e-6).expand_as(vec)
+    default_axis = torch.zeros_like(vec)
+    default_axis[..., 0] = 1.0
+
+    axis = torch.where(small_angle_mask, default_axis, vec / sin_half)
+
+    return axis * angle
 
 
 def mat2quat(rmat):
@@ -94,7 +140,7 @@ def quat2mat(quaternions):
     xx, xy, xz = x * x * s, x * y * s, x * z * s
     yy, yz, zz = y * y * s, y * z * s, z * z * s
 
-    # 预分配全零矩阵
+    # 预分配全零矩阵，直接在指定设备分配
     mat = torch.zeros((*q.shape[:-1], 3, 3), dtype=torch.float32, device=device)
 
     # 原位写入，消除 Python 层面拼接张量的 Overhead
@@ -126,13 +172,13 @@ def quat2eul(quat, mode="ZYX"):
         rz = torch.atan2(2 * (q0 * q3 + q1 * q2), 1 - 2 * (q2 ** 2 + q3 ** 2))
 
         pos_mask = sing_val > threshold
-        rx = torch.where(pos_mask, 0.0, rx)
-        ry = torch.where(pos_mask, torch.pi / 2, ry)
+        rx = torch.where(pos_mask, torch.zeros_like(rx), rx)
+        ry = torch.where(pos_mask, torch.full_like(ry, torch.pi / 2), ry)
         rz = torch.where(pos_mask, -2 * torch.atan2(q1, q0), rz)
 
         neg_mask = sing_val < -threshold
-        rx = torch.where(neg_mask, 0.0, rx)
-        ry = torch.where(neg_mask, -torch.pi / 2, ry)
+        rx = torch.where(neg_mask, torch.zeros_like(rx), rx)
+        ry = torch.where(neg_mask, torch.full_like(ry, -torch.pi / 2), ry)
         rz = torch.where(neg_mask, 2 * torch.atan2(q1, q0), rz)
 
     elif mode == "XZY":
@@ -146,6 +192,10 @@ def quat2eul(quat, mode="ZYX"):
 
 
 def mat2eul(mat, mode="ZYX"):
+    """
+    将旋转矩阵转换为欧拉角。
+    【已合并 XYZ 模式，完全兼容 Warp】
+    """
     mat = torch.as_tensor(mat, dtype=torch.float32, device=device)
 
     if mode == "ZYX":
@@ -161,9 +211,25 @@ def mat2eul(mat, mode="ZYX"):
         rz_sing = torch.acos(torch.clamp(mat[..., 2, 0], -1.0, 1.0))
 
         rz = torch.where(singular_mask, rz_sing, rz)
-        rx = torch.where(singular_mask, 0.0, rx)
+        rx = torch.where(singular_mask, torch.zeros_like(rx), rx)
 
         return torch.stack([rx, ry, rz], dim=-1), mode
+
+    elif mode == "XYZ":
+        # XYZ 等价于 Pitch, Roll, Yaw 对应的另一种万向节锁定处理
+        sy = torch.sqrt(mat[..., 0, 0]**2 + mat[..., 1, 0]**2)
+        singular = sy < 1e-6
+
+        x = torch.where(singular,
+                        torch.atan2(-mat[..., 1, 2], mat[..., 1, 1]),
+                        torch.atan2(mat[..., 2, 1], mat[..., 2, 2]))
+        y = torch.where(singular,
+                        torch.atan2(-mat[..., 2, 0], sy),
+                        torch.atan2(-mat[..., 2, 0], sy))
+        z = torch.where(singular,
+                        torch.zeros_like(sy),
+                        torch.atan2(mat[..., 1, 0], mat[..., 0, 0]))
+        return torch.stack([x, y, z], dim=-1), mode
     else:
         raise ValueError("Unsupported mode")
 

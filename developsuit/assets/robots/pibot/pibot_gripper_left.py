@@ -19,6 +19,9 @@ class PiBot_left:
         self.joint_lefts = [self.mjcf_root.find("joint", name) for name in joint_name_left]
         joint_name_left_gripper = ["Left_1_Joint_gripper_left"]
         self.joint_left_grippers = [self.mjcf_root.find("joint", name) for name in joint_name_left_gripper]
+        joint_vise_name = ["vise_front_joint", "vise_back_joint"]
+        self.vise_joints = [self.mjcf_root.find("joint", name) for name in joint_vise_name]
+
         self.eef_site_name = ["end_effector_left"]
         self.eef_site = [self.mjcf_root.find("site", name) for name in self.eef_site_name]
         base_site_name = ["base_site_left"]
@@ -33,14 +36,16 @@ class PiBot_left:
         self.grasp_site = [self.mjcf_root.find("site", name) for name in grasp_site_name]
         insert_site_name = ["insert_site"]
         self.insert_site = [self.mjcf_root.find("site", name) for name in insert_site_name]
-        left_touch_name = ["gripper_left_1", "gripper_left_2"]
-        self.left_touch_sensors = [self.mjcf_root.find("sensor", name) for name in left_touch_name]
+        left_touch_names = ["gripper_left_1", "gripper_left_2"]
+        self.left_touch_sensors = [self.mjcf_root.find("sensor", name) for name in left_touch_names]
         self.gripper_left_site_name = ["gripper_left_1_site", "gripper_left_2_site"]
         self.gripper_left_site = [self.mjcf_root.find("site",name) for name in self.gripper_left_site_name]
         self.gripper_left_body_name = ["Left_Support_Link_gripper_left", "Right_Support_Link_gripper_left"]
         self.wrench_site_left = [self.mjcf_root.find("site", "eef_left_wrench")]
         self.F_sensor_left = [self.mjcf_root.find("sensor", "F_eef_left")]
         self.T_sensor_left = [self.mjcf_root.find("sensor", "T_eef_left")]
+        vise_touch_names = ["vise_front_touch", "vise_back_touch"]
+        self.vise_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_touch_names]
 
         # theta d a alpha
         self.DH_m = np.array([[0., 0.2405, 0., 0.],

@@ -7,6 +7,7 @@ import mujoco
 import mujoco_warp as mjw
 import warp as wp
 import numpy as np
+import os
 import time
 import torch
 
@@ -146,8 +147,8 @@ class PiBotEnv:
                                                 kp=6500, damping_ratio=0.32, ki=5000, min_effort=-60.0, max_effort=60.0,
                                                 device=device)
         self.zk_controller = Zk_Warp_Controller(nworld=self.num_envs, timestep=self.timestep_control)
-        self.wrench_eef_left = torch.zeros([6], dtype=torch.float32, device=device)
-        self.xwrench_eef_left = torch.zeros([6], dtype=torch.float32, device=device)
+        self.wrench_eef_left = torch.zeros([self.num_envs, 6], dtype=torch.float32, device=device)
+        self.xwrench_eef_left = torch.zeros([self.num_envs, 6], dtype=torch.float32, device=device)
         self.wrench_filter_coef = 0.01  # 越小越平滑
 
         # 信息
@@ -159,6 +160,8 @@ class PiBotEnv:
         self.site_xpos_torch = wp.to_torch(self.mjw_data.site_xpos)
         self.site_xmat_torch = wp.to_torch(self.mjw_data.site_xmat)
         self.sensordata_torch = wp.to_torch(self.mjw_data.sensordata)
+        self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
+        self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
 
         # 2. 预分配雅可比计算所需的 GPU 内存
         nv = self.mj_model.nv
@@ -193,6 +196,8 @@ class PiBotEnv:
         self._mjw_graph = None
         self.ik_batch_idx = torch.arange(self.num_envs, device=device)
 
+        self.vise_open_dis = torch.empty(self.num_envs, dtype=torch.float32, device=device)
+
     def render(self):
         if self.show_mode == "show":
             # 1. 将 Env 0 的状态从 GPU (PyTorch/Warp) 拉回 CPU 的 NumPy 数组
@@ -225,23 +230,108 @@ class PiBotEnv:
             self._step_start = time.time()
 
     # 初始化环境
-    def reset(self, arm_init_left=None):
-        if arm_init_left is None:
-            arm_init_left = torch.tensor([90, -70, 70, 0., 80., 0., 0.], dtype=torch.float32,
-                                         device=device) / 180 * torch.pi
+    def reset(self, if_reset_data=False, if_vise_rdm=False, env_mask=None):
+        # 1. 如果没有传掩码，全员重置
+        if env_mask is None:
+            env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
-        stack_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107, ], dtype=torch.float32,
-                                       device=device)
+        # 【性能优化】：彻底删除 num_reset = env_mask.sum().item() !
+        # 所有的运算全部替换为全并行的 torch.where 原位赋值
 
-        # 关节角与角速度清零
-        self.qpos_torch.zero_()
-        self.qvel_torch.zero_()
-        self.qpos_torch[:, self.arm.joint_qpos_adrs] = arm_init_left  # 14 维
-        self.qpos_torch[:, self.arm.stock_qpos_adrs] = stack_pose_init
+        if if_vise_rdm:
+            # 直接为所有人生成随机数，然后只挑选 mask=True 的覆盖进去，0 开销！
+            rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
+            self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
 
-        # 物理系统执行一步（让初始状态生效）
-        mjw.step(self.mjw_model, self.mjw_data)
-        # 显示
+        if if_reset_data:
+            if not hasattr(self, 'reset_data') or self.reset_data is None:
+                raise ValueError("reset_data还未导入！")
+
+            nq, nv = self.mj_model.nq, self.mj_model.nv
+            state_bytes = self.reset_data['state_bytes']
+
+            # 扩充为 2D 掩码，方便与物理张量广播
+            mask_2d = env_mask.unsqueeze(-1)
+
+            # 使用 torch.where 完全避免了动态张量切片引发的底层重分配
+            qpos_tgt = torch.tensor(state_bytes[0:nq], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+            self.qpos_torch[:] = torch.where(mask_2d, qpos_tgt, self.qpos_torch)
+
+            qvel_tgt = torch.tensor(state_bytes[nq:nq + nv], dtype=torch.float32, device=device).expand(self.num_envs,
+                                                                                                        -1)
+            self.qvel_torch[:] = torch.where(mask_2d, qvel_tgt, self.qvel_torch)
+
+            # 覆盖虎钳关节
+            # ==========================================
+            # 【修复】：将一维张量扩充为 [num_envs, 1] 二维张量
+            # 彻底解决广播机制造成的 [64, 64] 报错
+            # ==========================================
+            vise_open_2d = self.vise_open_dis.unsqueeze(-1)
+
+            self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(
+                mask_2d,
+                vise_open_2d,  # 如果物理方向相反，记得在这里加上负号 -vise_open_2d
+                self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs]
+            )
+
+            self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(
+                mask_2d,
+                vise_open_2d,
+                self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs]
+            )
+
+            if 'physics_ctrl' in self.reset_data:
+                if not hasattr(self, 'ctrl_torch'): self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
+                ctrl_tgt = torch.tensor(self.reset_data['physics_ctrl'], dtype=torch.float32, device=device).expand(
+                    self.num_envs, -1)
+                self.ctrl_torch[:] = torch.where(mask_2d, ctrl_tgt, self.ctrl_torch)
+
+            if 'qacc_warmstart' in self.reset_data:
+                if not hasattr(self, 'qacc_warmstart_torch'): self.qacc_warmstart_torch = wp.to_torch(
+                    self.mjw_data.qacc_warmstart)
+                qacc_tgt = torch.tensor(self.reset_data['qacc_warmstart'], dtype=torch.float32, device=device).expand(
+                    self.num_envs, -1)
+                self.qacc_warmstart_torch[:] = torch.where(mask_2d, qacc_tgt, self.qacc_warmstart_torch)
+
+            # 让修改后的张量生效到物理引擎缓存
+            import mujoco_warp as mjw
+            mjw.forward(self.mjw_model, self.mjw_data)
+
+            if 'zk_omega' in self.reset_data:
+                # 提取常量值，使用 where 注入
+                zk_w_val = float(self.reset_data['zk_omega'].item())
+                self.zk_controller.omega = torch.where(env_mask, zk_w_val, self.zk_controller.omega)
+
+                zk_t_old = float(self.reset_data['zk_T_touch_old'].item())
+                self.zk_controller.T_touch_old = torch.where(env_mask, zk_t_old, self.zk_controller.T_touch_old)
+
+                zk_f_curr = bool(self.reset_data['zk_flag_touch_current'].item())
+                self.zk_controller.flag_touch_current = torch.where(env_mask, zk_f_curr,
+                                                                    self.zk_controller.flag_touch_current)
+
+                zk_t_filt = float(self.reset_data['zk_T_touch_filtered'].item())
+                self.zk_controller.T_touch_filtered = torch.where(env_mask, zk_t_filt,
+                                                                  self.zk_controller.T_touch_filtered)
+
+                zk_ddq = float(self.reset_data['zk_ddq_last'].item())
+                self.zk_controller.ddq_last = torch.where(env_mask, zk_ddq, self.zk_controller.ddq_last)
+
+            if 'arm_integral' in self.reset_data:
+                integ_tgt = torch.tensor(self.reset_data['arm_integral'], dtype=torch.float32, device=device).expand(
+                    self.num_envs, -1)
+                self.controller.integral[:] = torch.where(mask_2d, integ_tgt, self.controller.integral)
+
+            if 'wrench_eef_left' in self.reset_data:
+                w_tgt = torch.tensor(self.reset_data['wrench_eef_left'], dtype=torch.float32, device=device).expand(
+                    self.num_envs, -1)
+                self.wrench_eef_left[:] = torch.where(mask_2d, w_tgt, self.wrench_eef_left)
+
+                xw_tgt = torch.tensor(self.reset_data['xwrench_eef_left'], dtype=torch.float32, device=device).expand(
+                    self.num_envs, -1)
+                self.xwrench_eef_left[:] = torch.where(mask_2d, xw_tgt, self.xwrench_eef_left)
+        else:
+            raise ValueError("没有设置非导入模式，请导入 reset data 并设置 if_reset_data=True")
+
         self.render()
 
     def ctrl(self, joints):
@@ -253,7 +343,47 @@ class PiBotEnv:
                                                    self.left_gripper_djac, self.grp_distance, self.arm_qvel[:, 6])
         self.controller.run(joints.reshape([self.num_envs, 7]), target_ddq_grp=target_grp_ddq, grp_joint_id=6)
 
-    def step(self):
+    def ctrl_eef(self, pose_d, if_touch=False, de=0.06, fd_grp=45.0):
+        """
+        Batched EEF 控制器 (Warp 版本)
+        :param pose_d: 期望位姿 [num_envs, 7] (x, y, z, w, x, y, z)
+        :param if_touch: 是否启动接触力控闭环
+        :param de: 期望夹爪闭合宽度 (可以是标量，也可以是 [num_envs] Tensor)
+        :param fd_grp: 期望夹爪抓取力 (可以是标量，也可以是 [num_envs] Tensor)
+        :return: if_available, 布尔张量 [num_envs], 表示各个环境的 IK 是否成功求解
+        """
+        # 1. 批量解析逆运动学
+        nearest_q = self.ikine_analytical_left_torch(pose_d)
+
+        # 2. 检查各环境 IK 是否成功 (通过对比是否与当前关节位置一致判断)
+        current_q = self.arm_qpos[:, 0:6]
+        ik_fail_mask = torch.all(nearest_q == current_q, dim=-1)
+        if_available = ~ik_fail_mask
+
+        # 3. 拼接夹爪支撑关节 (第 7 个关节) 使得控制器维度补齐 [num_envs, 7]
+        q7 = self.arm_qpos[:, 6:7]
+        target_joints = torch.cat([nearest_q, q7], dim=-1)
+
+        # 4. 执行并行的底层力矩/接触力下发
+        if if_touch:
+            # 兼容输入：将标量转换为与环境数一致的 Batched Tensor
+            if not isinstance(de, torch.Tensor):
+                de_tensor = torch.full((self.num_envs,), de, dtype=torch.float32, device=device)
+            else:
+                de_tensor = de
+
+            if not isinstance(fd_grp, torch.Tensor):
+                fd_tensor = torch.full((self.num_envs,), fd_grp, dtype=torch.float32, device=device)
+            else:
+                fd_tensor = fd_grp
+
+            self.touch_ctrl(target_joints, de_tensor, fd_tensor)
+        else:
+            self.ctrl(target_joints)
+
+        return if_available
+
+    def physics_step(self):
         # 🚀 物理系统执行 (引入 Warp 原生 CUDA Graph，彻底消除 EPYC 发射开销)
         if self._mjw_graph is None:
             # 首次执行：捕获并录制物理计算图
@@ -272,6 +402,14 @@ class PiBotEnv:
 
         # 显示
         self.render()
+
+    def load_environment_state(self, load_path):
+        if not os.path.exists(load_path):
+            raise FileNotFoundError(f"找不到状态文件: {load_path}")
+
+        # 加载 npz 文件并转为普通字典，防止文件闭包锁
+        loaded = np.load(load_path, allow_pickle=True)
+        self.reset_data = {k: loaded[k] for k in loaded.files}
 
     def monitor_memory_peaks(self):
         """
@@ -382,6 +520,10 @@ class PiBotEnv:
         # 假设 left_touch_sensors 是一个包含多个传感器 ID 的列表
         # 提取结果形状为 [nworld, num_left_sensors]
         return self.sensordata_torch[:, self.arm.left_touch_sensor_adrs]
+
+    @property
+    def vise_touch(self):
+        return self.sensordata_torch[:, self.arm.vise_touch_sensor_adrs].sum(dim=1)
 
     def ikine_analytical_left_torch(self, pose_d):
         """

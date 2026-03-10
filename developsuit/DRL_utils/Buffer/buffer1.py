@@ -1,62 +1,84 @@
 import torch
-import numpy as np
 
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-class Buffer:
-    def __init__(self):
-        self.critic_obs, self.obs, self.values, self.returns, self.rewards, self.dones, \
-            self.actions, self.action_log_probs, self.action_norms \
-            = (np.array([]), np.array([]), np.array([]), np.array([]), np.array([]), np.array([]),
-               np.array([]), np.array([]), np.array([]))
+class PPOBuffer:
+    def __init__(self, num_steps, obs_dim, critic_obs_dim, action_dim):
+        self.num_steps = num_steps
+        self.obs_dim = obs_dim
+        self.critic_obs_dim = critic_obs_dim
+        self.action_dim = action_dim
+        self.step = 0
 
-    def insert(self, buffer_all):
-        self.critic_obs, self.obs, self.values, self.returns, self.rewards, self.dones, \
-            self.actions, self.action_log_probs, self.action_norms \
-            = [], [], [], [], [], [], [], [], []
-        for ii in range(len(buffer_all)):
-            buffer = buffer_all[ii]
-            self.obs.append(buffer["obs"])
-            self.critic_obs.append(buffer["critic_obs"])
-            self.actions.append(buffer["actions"])
-            self.action_log_probs.append(buffer["action_log_probs"])
-            self.action_norms.append(buffer["action_norms"])
-            self.values.append(buffer["values"])
-            self.returns.append(buffer["returns"])
-            self.rewards.append(buffer["rewards"])
-            self.dones.append(buffer["dones"])
+        # ========== 预分配 GPU 内存 ==========
+        self.obs = torch.zeros((num_steps, obs_dim), dtype=torch.float32, device=device)
+        self.critic_obs = torch.zeros((num_steps, critic_obs_dim), dtype=torch.float32, device=device)
 
-        self.obs = np.concatenate(self.obs, axis=0)
-        self.critic_obs = np.concatenate(self.critic_obs, axis=0)
-        self.actions = np.concatenate(self.actions, axis=0)
-        self.action_log_probs = np.concatenate(self.action_log_probs, axis=0)
-        self.action_norms = np.concatenate(self.action_norms, axis=0)
-        self.values = np.concatenate(self.values, axis=0)
-        self.returns = np.concatenate(self.returns, axis=0)
-        self.rewards = np.concatenate(self.rewards, axis=0)
-        self.dones = np.concatenate(self.dones, axis=0)
+        self.actions = torch.zeros((num_steps, action_dim), dtype=torch.float32, device=device)
+        self.log_probs = torch.zeros((num_steps,), dtype=torch.float32, device=device)
+        # 【关键协同】: Buffer 中存的是未经截断的纯高斯采样值 z
+        self.zs = torch.zeros((num_steps, action_dim), dtype=torch.float32, device=device)
 
-    def mpl_generator(self, advantages, num_mini_batch, mini_batch_size):
-        episode_length, n_rollout_threads, num_agents = self.obs.shape[0:3]
-        batch_size = n_rollout_threads * episode_length * num_agents
+        self.values = torch.zeros((num_steps + 1,), dtype=torch.float32, device=device)
+        self.masks = torch.ones((num_steps + 1,), dtype=torch.float32, device=device)
 
-        rand = torch.randperm(batch_size).numpy()
-        sampler = [rand[i * mini_batch_size:(i + 1) * mini_batch_size] for i in range(num_mini_batch)]
+        self.rewards = torch.zeros((num_steps,), dtype=torch.float32, device=device)
+        self.returns = torch.zeros((num_steps,), dtype=torch.float32, device=device)
+        self.advantages = torch.zeros((num_steps,), dtype=torch.float32, device=device)
 
-        obs = self.obs.reshape(-1, *self.obs.shape[3:])
-        actions = self.actions.reshape(-1, self.actions.shape[-1])
-        action_log_probs = self.action_log_probs.reshape(-1, self.action_log_probs.shape[-1])
-        action_norms = self.action_norms.reshape(-1, self.action_norms.shape[-1])
-        critic_obs = self.critic_obs.reshape(-1, *self.critic_obs.shape[3:])
-        returns = self.returns.reshape(-1, 1)
-        advantages = advantages.reshape(-1, 1)
+    def insert(self, obs, critic_obs, action, log_prob, z, value, reward, done):
+        if self.step >= self.num_steps:
+            raise ValueError("Buffer 已满，请先执行 PPO 更新后再 clear！")
 
-        for indices in sampler:
-            critic_obs_b = critic_obs[indices]
-            obs_b = obs[indices]
-            actions_b = actions[indices]
-            return_b = returns[indices]
-            old_action_log_probs_b = action_log_probs[indices]
-            action_norms_b = action_norms[indices]
-            adv_targ = advantages[indices]
+        def to_tensor(x):
+            if isinstance(x, torch.Tensor):
+                return x.to(device).float().squeeze()
+            return torch.tensor(x, dtype=torch.float32, device=device).squeeze()
 
-            yield critic_obs_b, obs_b, actions_b, return_b, old_action_log_probs_b, action_norms_b, adv_targ
+        self.obs[self.step].copy_(to_tensor(obs))
+        self.critic_obs[self.step].copy_(to_tensor(critic_obs))
+        self.actions[self.step].copy_(to_tensor(action))
+        self.log_probs[self.step].copy_(to_tensor(log_prob))
+        self.zs[self.step].copy_(to_tensor(z))
+        self.values[self.step].copy_(to_tensor(value))
+        self.rewards[self.step].copy_(to_tensor(reward))
+        self.masks[self.step + 1].copy_(torch.tensor(0.0 if done else 1.0, dtype=torch.float32, device=device))
+
+        self.step += 1
+
+    def compute_returns_and_advantages(self, next_value, gamma=0.99, gae_lambda=0.95):
+        self.values[self.step].copy_(torch.tensor(next_value, dtype=torch.float32, device=device))
+
+        gae = 0
+        for i in reversed(range(self.step)):
+            delta = self.rewards[i] + gamma * self.values[i + 1] * self.masks[i + 1] - self.values[i]
+            gae = delta + gamma * gae_lambda * self.masks[i + 1] * gae
+            self.advantages[i] = gae
+            self.returns[i] = gae + self.values[i]
+
+        # 【核心操作】: Advantage 归一化 (此处逻辑极为标准，保持不变)
+        adv = self.advantages[:self.step]
+        self.advantages[:self.step] = (adv - adv.mean()) / (adv.std() + 1e-5)
+
+    def mpl_generator(self, num_mini_batch, mini_batch_size=None):
+        batch_size = self.step
+        if mini_batch_size is None:
+            mini_batch_size = batch_size // num_mini_batch
+
+        sampler = torch.randperm(batch_size, device=device)
+
+        for i in range(num_mini_batch):
+            indices = sampler[i * mini_batch_size: (i + 1) * mini_batch_size]
+
+            yield (
+                self.critic_obs[indices],
+                self.obs[indices],
+                self.actions[indices],
+                self.returns[indices],
+                self.log_probs[indices],
+                self.zs[indices], # 【关键协同】: 输出 zs 供 evaluate_actions 使用
+                self.advantages[indices]
+            )
+
+    def clear(self):
+        self.step = 0

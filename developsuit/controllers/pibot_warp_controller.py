@@ -9,9 +9,9 @@ class PiBot_Warp_Controller:
         self.device = device
         self.mjw_model = mjw_model
         self.mjw_data = mjw_data
-        self.jnt_qpos_adrs = torch.tensor(jnt_qpos_adrs, dtype=torch.long, device=device)
-        self.jnt_dof_adrs = torch.tensor(jnt_dof_adrs, dtype=torch.long, device=device)
-        self.actuator_ids = torch.tensor(actuator_ids, dtype=torch.long, device=device)
+        self.jnt_qpos_adrs = jnt_qpos_adrs
+        self.jnt_dof_adrs = jnt_dof_adrs
+        self.actuator_ids = actuator_ids
         self.qpos_torch = wp.to_torch(self.mjw_data.qpos)
         self.qvel_torch = wp.to_torch(self.mjw_data.qvel)
         # 获取批量质量矩阵 M: [nworld, nv, nv]

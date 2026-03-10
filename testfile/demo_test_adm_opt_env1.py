@@ -23,17 +23,7 @@ def text_env1_admittance_online_learning():
     # 因为我们在半空中加载状态，先在不给速度的情况下空跑 10 步，
     # 求出夹爪和物块的重力偏置，后面减掉它就能得到纯接触力！
     # ==========================================
-    wrench_bias = np.zeros(6)
-    dxd_hold = np.zeros(6)  # 期望速度为 0，保持静止
-    f_ext_zero = np.zeros(6)  # 预热时不引入导纳反馈，纯位置保持
-
-    for _ in range(10):
-        # 必须调用 step 走完整的控制流，确保持续下发位置指令和夹爪夹紧力
-        my_env.step(dxd_hold, f_ext_zero)
-        wrench_bias += my_env.xwrench_eef_left.copy()
-
-    wrench_bias /= 10.0
-    print(f"[*] 静态力偏置已提取: {np.round(wrench_bias[:3], 2)} N")
+    print(f"[*] 静态力偏置已提取: {np.round(my_env.xwrench_clean, 2)} N")
 
     # 2. 初始化在线优化器
     buffer_size = 10
@@ -76,9 +66,7 @@ def text_env1_admittance_online_learning():
 
         for ii in range(t_max):
             # A. 获取纯净的外部接触力并反转符号 (重要：让桌面顶机器人的力为正)
-            f_ext_clean = - (my_env.xwrench_eef_left - wrench_bias)
-
-            contact_force_norm = np.linalg.norm(f_ext_clean[0:3])
+            contact_force_norm = np.linalg.norm(my_env.xwrench_clean[0:3])
 
             # 动态调整主策略 (外环比例力控)
             target_force = 10.0  # 期望维持的恒定接触力
@@ -100,7 +88,8 @@ def text_env1_admittance_online_learning():
                 dxd_cmd = np.array([0.0, 0.0, v_z, 0.0, 0.0, 0.0])
 
             # B. 执行环境 Step
-            my_env.step(dxd_cmd, f_ext_clean)
+            action = dxd_cmd
+            my_env.step(action)
 
             # C. 计算当前控制误差 e 和 e_dot
             e = my_env.eef_dn_controller.x_c - my_env.xd
