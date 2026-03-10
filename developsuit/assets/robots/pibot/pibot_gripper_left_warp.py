@@ -127,6 +127,11 @@ class PiBot_left_warp:
         self.vise_touch_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.vise_touch_sensor_ids]
         self.vise_touch_sensor_adrs = torch.tensor(self.vise_touch_sensor_adrs, dtype=torch.long, device=device)
 
+        vise_surface_touch_names = ["vise_surface_front_touch", "vise_surface_back_touch"]
+        self.vise_surface_touch_sensor_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SENSOR, vise_surface_touch_names)
+        self.vise_surface_touch_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.vise_surface_touch_sensor_ids]
+        self.vise_surface_touch_sensor_adrs = torch.tensor(self.vise_surface_touch_sensor_adrs, dtype=torch.long, device=device)
+
         # ===== 执行器（actuator）ID 查找 =====
         # 查找所有执行器（无需指定名称，直接获取全部ID）
         self.actuator_ids = list(range(self.mj_model.nu))  # nu 是执行器总数

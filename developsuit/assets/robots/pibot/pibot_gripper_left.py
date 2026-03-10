@@ -46,6 +46,8 @@ class PiBot_left:
         self.T_sensor_left = [self.mjcf_root.find("sensor", "T_eef_left")]
         vise_touch_names = ["vise_front_touch", "vise_back_touch"]
         self.vise_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_touch_names]
+        vise_surface_touch_names = ["vise_front_surface_touch", "vise_back_surface_touch"]
+        self.vise_surface_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_surface_touch_names]
 
         # theta d a alpha
         self.DH_m = np.array([[0., 0.2405, 0., 0.],

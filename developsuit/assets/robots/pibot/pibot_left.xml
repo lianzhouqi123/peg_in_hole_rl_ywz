@@ -91,6 +91,7 @@
                     <geom name="vise_3_front" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
                     <geom name="vise_4_front" type="mesh" mesh="vise_4" pos="0 0 0.011" rgba="1 0 0 1"/>
                     <site name="vise_front_site" type="box" size="0.04 0.02 0.002" pos="0 0.0365 -0.011" rgba="0 1 0 1"/>
+                    <site name="vise_surface_front_site" type="box" size="0.04 0.0165 0.005" pos="0 0 0.011" rgba="0 1 0 1"/>
                 </body>
 
                 <body name="vise_back_body" pos="0 0.052 0.2117">
@@ -99,6 +100,7 @@
                     <geom name="vise_3_back" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
                     <geom name="vise_4_back" type="mesh" mesh="vise_4" pos="0 0 0.011" quat="0 0 0 1" rgba="1 0 0 1"/>
                     <site name="vise_back_site" type="box" size="0.04 0.02 0.002" pos="0 -0.0365 -0.011" rgba="0 1 0 1"/>
+                    <site name="vise_surface_back_site" type="box" size="0.04 0.0165 0.005" pos="0 0 0.011" rgba="0 1 0 1"/>
                 </body>
 
                 <!--        接触面比底面高0.2007-->
@@ -335,6 +337,8 @@
         <torque name="T_eef_left" site="eef_left_wrench"/>
         <touch name="vise_front_touch" site="vise_front_site" />
         <touch name="vise_back_touch" site="vise_back_site" />
+        <touch name="vise_surface_front_touch" site="vise_surface_front_site" />
+        <touch name="vise_surface_back_touch" site="vise_surface_back_site" />
     </sensor>
 
 </mujoco>

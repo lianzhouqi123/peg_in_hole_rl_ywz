@@ -242,6 +242,9 @@ class PiBotEnv:
             # 直接为所有人生成随机数，然后只挑选 mask=True 的覆盖进去，0 开销！
             rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
             self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
+        else:
+            rand_vise = torch.ones(self.num_envs, dtype=torch.float32, device=device) * 0.0005  # 72mm
+            self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
 
         if if_reset_data:
             if not hasattr(self, 'reset_data') or self.reset_data is None:
@@ -294,7 +297,6 @@ class PiBotEnv:
                 self.qacc_warmstart_torch[:] = torch.where(mask_2d, qacc_tgt, self.qacc_warmstart_torch)
 
             # 让修改后的张量生效到物理引擎缓存
-            import mujoco_warp as mjw
             mjw.forward(self.mjw_model, self.mjw_data)
 
             if 'zk_omega' in self.reset_data:
@@ -524,6 +526,10 @@ class PiBotEnv:
     @property
     def vise_touch(self):
         return self.sensordata_torch[:, self.arm.vise_touch_sensor_adrs].sum(dim=1)
+    
+    @property
+    def vise_surface_touch(self):
+        return self.sensordata_torch[:, self.arm.vise_surface_touch_sensor_adrs].sum(dim=1)
 
     def ikine_analytical_left_torch(self, pose_d):
         """

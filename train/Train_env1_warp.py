@@ -1,9 +1,18 @@
 import os
+import sys
 import time
 import csv
 import torch
 import inspect
+from pathlib import Path
 from datetime import datetime
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+RESULT_ROOT = PROJECT_ROOT / "result"
+LOG_ROOT = PROJECT_ROOT / "log"
 
 torch.set_float32_matmul_precision('high')
 
@@ -30,13 +39,13 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = "../result/warp_train_1/"
-load_file_test = "../result/warp_train_1/"
-env_load_path = f"../result/demo_grasp_stock_left/state_pre_put.npz"
+save_file = RESULT_ROOT / "warp_train_1" / "101"
+load_file_test = RESULT_ROOT / "warp_train_1" / "101"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put.npz"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
-log_file_all = "../log/warp_train/"
+log_file_all = LOG_ROOT / "warp_train"
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -68,15 +77,14 @@ config = {
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
     'max_episodes': 1000,
-    'save_freq': 100,
+    'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
 }
 
 
 def main():
-    if not os.path.exists(save_file):
-        os.makedirs(save_file)
+    save_file.mkdir(parents=True, exist_ok=True)
 
     # ================= 2. 实例化对象 =================
     print(f"正在初始化 Warp 环境，并行数量: {config.get('num_envs')}...")
@@ -137,7 +145,7 @@ def main():
         # 存模型
         policy.save_net(save_file)
         print(f"训练完成，最终模型已保存至: {save_file}")
-        with open('{}/reward.csv'.format(save_file), 'w', newline='') as f:
+        with open(save_file / "reward.csv", 'w', newline='') as f:
             writer = csv.writer(f)
             writer.writerow(reward_list)
 
@@ -188,11 +196,10 @@ def log_train(file_info, train_info, fig_all, fig_name_all):
     demo_file_name = os.path.basename(file_info["demo_file_path"])[:-3]
     log_file_name = demo_file_name + "【" + formatted_log_time + "】"
 
-    log_file_dic_path = log_file_all + "/" + log_file_name + "/"
-    if not os.path.exists(log_file_dic_path):
-        os.makedirs(log_file_dic_path)
+    log_file_dic_path = log_file_all / log_file_name
+    log_file_dic_path.mkdir(parents=True, exist_ok=True)
 
-    log_file_path = log_file_dic_path + log_file_name + ".txt"
+    log_file_path = log_file_dic_path / f"{log_file_name}.txt"
 
     with open(log_file_path, 'w') as file:
         file.write(text)
@@ -200,7 +207,7 @@ def log_train(file_info, train_info, fig_all, fig_name_all):
     for ii in range(len(fig_all)):
         fig = fig_all[ii]
         fig_name = fig_name_all[ii]
-        fig_path = log_file_dic_path + "/" + fig_name + ".png"
+        fig_path = log_file_dic_path / f"{fig_name}.png"
         fig.savefig(fig_path)
 
 

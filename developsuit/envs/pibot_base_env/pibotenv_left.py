@@ -178,7 +178,8 @@ class PiBotEnv:
         if if_vise_rdm:
             self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0045)
         else:
-            self.vise_open_dis = np.ones([2]) * 0.004055
+            self.vise_open_dis = np.ones([2]) * 0.0005  # 72mm
+            # self.vise_open_dis = np.ones([2]) * 0.004055
 
         if if_reset_data:
             if self.reset_data is None:
@@ -449,6 +450,10 @@ class PiBotEnv:
     @property
     def vise_touch(self):
         return np.array(self.physics.bind(self.arm.vise_touch_sensors).sensordata).sum()
+    
+    @property
+    def vise_surface_touch(self):
+        return np.array(self.physics.bind(self.arm.vise_surface_touch_sensors).sensordata).sum()
 
     # geom编号
     @property

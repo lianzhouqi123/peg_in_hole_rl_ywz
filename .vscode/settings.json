@@ -1,0 +1,18 @@
+{
+  "editor.folding": true,
+  "editor.showFoldingControls": "always",
+  "editor.foldingStrategy": "auto",
+  "editor.foldingImportsByDefault": true,
+  "editor.wordWrap": "on",
+  "python.defaultInterpreterPath": "/home/yinwz4/anaconda3/envs/mujoco_warp_rl/bin/python",
+  "python.analysis.extraPaths": [
+    "."
+  ],
+  "python.envFile": "${workspaceFolder}/.env",
+  "[python]": {
+    "editor.foldingStrategy": "auto"
+  },
+  "[xml]": {
+    "editor.wordWrap": "on"
+  }
+}

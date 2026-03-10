@@ -265,6 +265,7 @@ class Env1Warp(PiBotEnv):
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
+        # 1. 误差计算
         pos_err = torch.norm(g_pose[:, 0:3] - i_pose[:, 0:3], dim=-1)
 
         q_g = g_pose[:, 3:7]
@@ -272,49 +273,60 @@ class Env1Warp(PiBotEnv):
         cos_half_theta = torch.abs(torch.sum(q_g * q_i, dim=-1))
         ori_err = 2.0 * torch.acos(torch.clamp(cos_half_theta, -1.0, 1.0))
 
-        # 【修改 4】获取直接触力，此处假设你的 self.vise_touch 在 warp 版本中是一个返回 [num_envs] 的 Tensor 属性
-        force_norm = torch.abs(self.vise_touch)
+        # ==========================================
+        # 【三传感器鼎立】
+        # wrist_force: 真实腕部力（抓超载惩罚）
+        # surface_force: 孔外表面力（发盲搜特权奖）
+        # hole_bottom_force: 孔底真实接触力（一锤定音的成功裁判！）
+        # ==========================================
+        wrist_force = torch.norm(self.xwrench_clean[:, 0:3], dim=-1)
+        surface_force = torch.abs(self.vise_surface_touch)
+        hole_bottom_force = torch.abs(self.vise_touch)
 
+        # 2. 基础进度与时间惩罚
         r_pos_progress = 100.0 * (self.prev_pos_err - pos_err)
         r_ori_progress = 10.0 * (self.prev_ori_err - ori_err)
         r_step = self.r_step_tensor
 
-        # 【修改 5】惩罚阈值放宽到 25.0
+        # 3. 安全红线惩罚 (依然依靠真实腕部力限制整体暴力行为)
         safe_force_threshold = 25.0
-        r_force_penalty = -0.05 * torch.clamp(force_norm - safe_force_threshold, min=0.0)
+        r_force_penalty = -0.05 * torch.clamp(wrist_force - safe_force_threshold, min=0.0)
 
-        # 【修改 6】加入 Maintain Force Reward (堵住刷分漏洞)
-        is_close = pos_err < 0.02
-        r_maintain_force = torch.where(
-            is_close & (force_norm >= 3.0) & (force_norm <= 15.0),
-            # 从 1.0 爆降到 0.05。即使加上它，总步奖励 (-0.1+0.05=-0.05) 依然是负的
-            # 这样智能体就不会为了刷分而故意不插进去了
-            torch.tensor(0.05, dtype=torch.float32, device=device),
+        # 4. 上帝视角的“盲搜特权奖” (保持严格的负净收益)
+        is_searching = (surface_force > 1.0) & (pos_err > 0.005) & (wrist_force < 25.0)
+
+        r_search_bonus = torch.where(
+            is_searching,
+            torch.tensor(0.08, dtype=torch.float32, device=device),
             torch.tensor(0.0, dtype=torch.float32, device=device)
         )
 
-        # 【修改 7】成功条件与终极大奖
-        force_min_req = 5.0
-        force_max_req = 20.0
-        is_success = (pos_err < 0.005) & (ori_err < 0.15) & (force_norm >= force_min_req) & (
-                    force_norm <= force_max_req)
+        # ==========================================
+        # 【终极成功大奖】：孔底传感器一锤定音！
+        # 条件 1：位置差不多到位了 (放宽到 0.01 也没事，反正孔底力才是硬通货)
+        # 条件 2：姿态不至于太离谱 (ori_err < 0.15)
+        # 条件 3：孔底传感器确实感受到了压力 (比如 > 0.5N，说明戳到底了)
+        # 条件 4：别把孔底戳穿了 (比如 < 20N)
+        # ==========================================
+        is_success = (pos_err < 0.01) & (ori_err < 0.15) & (hole_bottom_force > 2.0) & (hole_bottom_force < 20.0)
 
-        # 提升成功大奖到 300.0，让它成为绝对的全局最优解
         r_success = is_success.float() * 300.0
 
+        # 更新历史误差
         self.prev_pos_err = pos_err.clone()
         self.prev_ori_err = ori_err.clone()
 
-        # 合并所有奖励
-        reward = r_step + r_pos_progress + r_ori_progress + r_force_penalty + r_maintain_force + r_success
+        # 汇总奖励
+        reward = r_step + r_pos_progress + r_ori_progress + r_force_penalty + r_search_bonus + r_success
 
         info = {
             'is_success': is_success,
             'pos_err': pos_err,
             'ori_err': ori_err,
-            'force_norm': force_norm,
-            # 将 r_maintain_force 也加入记录
-            'r_components': (r_step, r_pos_progress, r_ori_progress, r_force_penalty, r_maintain_force)
+            'force_norm': wrist_force,      
+            'surface_force': surface_force, 
+            'bottom_force': hole_bottom_force, # 加入日志便于监控
+            'r_components': (r_step, r_pos_progress, r_force_penalty, r_search_bonus)
         }
 
         return reward, is_success, info
