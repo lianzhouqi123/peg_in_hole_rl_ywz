@@ -111,7 +111,8 @@ class PiBotEnv:
         self.actuators = self.arm.actuators
         self.num_joints = len(self.joints)
         self.num_actuators = len(self.actuators)
-        self.vise_joints = self.arm.vise_joints
+        self.vise_open_joints = self.arm.vise_open_joints
+        self.vise_base_joints = self.arm.vise_base_joints
 
         (self.contact, self._viewer, self.physics, self.controller, self.bound_actuators,
          self._step_start, self.cnt_permit_id, self.reset_data) \
@@ -122,6 +123,8 @@ class PiBotEnv:
         self.xwrench_eef_left = np.zeros([6], dtype=np.float64)
         self.wrench_filter_coef = 0.01  # 越小越平滑
         self.vise_open_dis = np.zeros([1])
+        self.vise_base_pos = np.zeros([2])
+        self.vise_base_pos_range = np.array([[-0.01, 0.01], [-0.01, 0.01]])
 
         # 控制给入标志
         self.arm_control_flag = False
@@ -173,13 +176,20 @@ class PiBotEnv:
                 time.sleep(time_until_next_step)
 
     # 初始化环境
-    def reset(self, if_reset_data=False, if_vise_rdm=False):
+    def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False):
         # 随机化虎钳夹角 偏置已71mm，0.0035对应80mm
-        if if_vise_rdm:
+        if if_vise_open_rdm:
             self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0045)
         else:
             self.vise_open_dis = np.ones([2]) * 0.0005  # 72mm
             # self.vise_open_dis = np.ones([2]) * 0.004055
+        
+        if if_vise_base_rdm:
+            x = np.random.uniform(self.vise_base_pos_range[0, 0], self.vise_base_pos_range[0, 1])
+            y = np.random.uniform(self.vise_base_pos_range[1, 0], self.vise_base_pos_range[1, 1])
+            self.vise_base_pos = np.array([x, y])
+        else:
+            self.vise_base_pos = np.zeros([2])
 
         if if_reset_data:
             if self.reset_data is None:
@@ -197,7 +207,8 @@ class PiBotEnv:
             if 'qacc_warmstart' in self.reset_data:
                 self.physics.data.qacc_warmstart[:] = self.reset_data['qacc_warmstart'][:]
 
-            self.physics.bind(self.vise_joints).qpos[:] = self.vise_open_dis
+            self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
+            self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
 
             # 此时再调用 forward()，MuJoCo 的接触求解器就会看到 qacc_warmstart 里有值
             # 它会立刻将其作为迭代起点（热启动），瞬间收敛出和连续运行完全一致的完美接触力！
@@ -228,7 +239,8 @@ class PiBotEnv:
                 arm_init = arm_init.reshape([-1]).copy()
                 self.physics.bind(self.joints).qpos[:] = arm_init
                 self.physics.bind(self.stock_joint).qpos[:] = stack_pose_init
-                self.physics.bind(self.vise_joints).qpos[:] = self.vise_open_dis
+                self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
+                self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
 
                 # 初始化控制标志
                 self.arm_control_flag = False

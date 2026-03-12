@@ -1,9 +1,19 @@
-import os
+import os, sys
 import time
 import csv
 import torch
+import numpy as np
 import inspect
+from pathlib import Path
 from datetime import datetime
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+RESULT_ROOT = PROJECT_ROOT / "result"
+LOG_ROOT = PROJECT_ROOT / "log"
+
 
 # 导入你新写的模块
 from developsuit.envs.pibot_rl.env1 import Env1 as Env  # 请根据你的实际类名调整
@@ -13,14 +23,17 @@ from developsuit.DRL_utils.Buffer.buffer1 import PPOBuffer
 from developsuit.DRL_utils.runner.runner_env1 import run_ppo_training
 from testfile.plot_reward import plot_reward
 
+
 run_mode = "train"
 run_mode = "test"
 
 # 路径设置
-save_file = "../result/1/102/"
-# load_file_test = "../result/1/101/"
-load_file_test = "../result/warp_train_1/"
-env_load_path = f"../result/demo_grasp_stock_left/state_pre_put.npz"
+save_file = RESULT_ROOT / "1" / "102"
+load_file_test = RESULT_ROOT / "warp_train_1" / "104"
+# load_file_test = RESULT_ROOT / "warp_train_1" / "201"
+load_epi_test = None
+# load_epi_test = 400
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -60,6 +73,9 @@ config = {
     'save_freq': 10000,        # 【修正】每隔 100 个 episode 保存一次模型，防止意外中断
     'save_dir': save_file,
     'env_load_path': env_load_path,
+
+    'if_vise_open_rdm': False,
+    'if_vise_base_rdm': False,
 }
 def main():
     # ================= 2. 实例化对象 =================
@@ -153,8 +169,12 @@ def main():
     elif run_mode == "test":
         print(f"========== 开始测试模式 (设备: {device}) ==========")
         try:
-            policy.load_net(load_file_test)
-            print(f"成功加载测试模型，路径: {load_file_test}")
+            if load_epi_test is None:
+                policy.load_net(load_file_test)
+                print(f"成功加载测试模型，路径: {load_file_test}")
+            else:
+                policy.load_net(load_file_test, name=f"_{load_epi_test}")
+                print(f"成功加载测试模型，路径: {load_file_test}, epi={load_epi_test}")
         except Exception as e:
             print(f"加载模型失败...\n错误信息: {e}")
             return
@@ -164,7 +184,7 @@ def main():
             if env_load_path:
                 env.load_environment_state(env_load_path)
 
-            env.reset(if_reset_data=True)
+            env.reset(if_reset_data=True, if_vise_open_rdm=config.get('if_vise_open_rdm'))
             obs = env.get_observation()
             episode_reward = 0.0
             max_steps = env.step_max if hasattr(env, 'step_max') else config.get('num_steps', 500)
@@ -191,9 +211,11 @@ def main():
 
                 current_force = info.get('force_norm', 0.0)
                 current_pos_err = info.get('pos_err', 0.0)
+                xwrench = info.get('xwrench', np.zeros([6]))
+                k = info.get('k', np.zeros([6]))
 
                 print(
-                    f"   步数: {step:03d}/{max_steps} | 位置误差: {current_pos_err:.5f} m | 接触力: {current_force:7.2f} N")
+                    f"   步数: {step:03d}/{max_steps} | 位置误差: {current_pos_err:.5f} m | 接触力: {current_force:7.2f} N, Fx:{xwrench[0]:7.3f}, Fy:{xwrench[1]:7.3f}, Fz:{xwrench[2]:7.3f}, Tx:{xwrench[3]:7.3f}, Ty:{xwrench[4]:7.3f}, Tz:{xwrench[5]:7.3f}, kx:{k[0]:7.3f}, ky:{k[1]:7.3f}, kz:{k[2]:7.3f}")
 
                 episode_reward += reward
                 obs = next_obs

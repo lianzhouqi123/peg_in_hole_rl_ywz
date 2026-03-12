@@ -39,9 +39,9 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "101"
+save_file = RESULT_ROOT / "warp_train_1" / "106"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put.npz"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -76,10 +76,14 @@ config = {
     'min_lr': 0.0,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 1000,
-    'save_freq': 10000,
+    'max_episodes': 1500,
+    'save_freq': 300,
     'save_dir': save_file,
     'env_load_path': env_load_path,
+
+    'if_vise_open_rdm': False,
+    'if_vise_base_rdm': False,
+
 }
 
 
@@ -191,6 +195,12 @@ def log_train(file_info, train_info, fig_all, fig_name_all):
         text += key + " : " + str(config[key]) + "\n"
     text += "\n#########################################################################\n\n"
 
+    env_src_path = Path(file_info["train_env_file_path"])
+    if env_src_path.exists():
+        text += f"环境源码：{env_src_path}\n\n"
+        text += env_src_path.read_text(encoding="utf-8")
+        text += "\n\n#########################################################################\n\n"
+
     log_time = datetime.now()
     formatted_log_time = log_time.strftime("%Y-%m-%d %H-%M-%S")
     demo_file_name = os.path.basename(file_info["demo_file_path"])[:-3]
@@ -201,7 +211,7 @@ def log_train(file_info, train_info, fig_all, fig_name_all):
 
     log_file_path = log_file_dic_path / f"{log_file_name}.txt"
 
-    with open(log_file_path, 'w') as file:
+    with open(log_file_path, 'w', encoding='utf-8') as file:
         file.write(text)
 
     for ii in range(len(fig_all)):

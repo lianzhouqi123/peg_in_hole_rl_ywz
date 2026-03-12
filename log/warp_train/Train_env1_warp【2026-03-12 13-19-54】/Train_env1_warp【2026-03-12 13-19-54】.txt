@@ -1,0 +1,42 @@
+训练完成
+#########################################################################
+
+训练使用的文件（内容可能在后续训练中修改，文件名仅供参考）
+
+demo_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/train/Train_env1_warp.py
+train_env_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/envs/pibot_rl/env1_warp.py
+network_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/NN/nn1.py
+policy_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/PPO/Policy.py
+Buffer_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/Buffer/buffer2.py
+runner_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/runner/runner_env1_warp.py
+save_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/result/warp_train_1/103
+
+#########################################################################
+
+训练使用的超参数
+
+num_envs : 2048
+obs_dim : 18
+action_dim : 12
+action_max : None
+hidden_dim : 256
+num_steps : 64
+ppo_epoch : 3
+mini_batch_size : 16384
+actor_lr : 0.0001
+critic_lr : 0.0003
+gamma : 0.99
+gae_lambda : 0.95
+min_lr : 0.0
+max_episodes : 1500
+save_freq : 10000
+save_dir : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/result/warp_train_1/103
+env_load_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/result/demo_grasp_stock_left/state_pre_put.npz
+if_vise_open_rdm : False
+if_vise_base_rdm : False
+action_range : (array([-5.e-02, -5.e-02, -5.e-02, -5.e-02, -5.e-02, -5.e-02,  1.e+02,
+        1.e+02,  1.e+02,  1.e+02,  1.e+02,  1.e+02], dtype=float32), array([5.e-02, 5.e-02, 5.e-02, 5.e-02, 5.e-02, 5.e-02, 3.e+02, 3.e+02,
+       3.e+02, 3.e+02, 3.e+02, 3.e+02], dtype=float32))
+
+#########################################################################
+

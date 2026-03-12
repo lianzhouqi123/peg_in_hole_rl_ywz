@@ -13,6 +13,8 @@
     "editor.foldingStrategy": "auto"
   },
   "[xml]": {
-    "editor.wordWrap": "on"
+    "editor.wordWrap": "on",
+    "editor.insertSpaces": true,
+    "editor.tabSize": 2
   }
 }

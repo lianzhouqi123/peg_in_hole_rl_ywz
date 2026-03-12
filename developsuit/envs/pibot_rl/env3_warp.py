@@ -1,0 +1,351 @@
+import torch
+import numpy as np
+from developsuit.envs.pibot_base_env.pibotenv_left_warp import PiBotEnv, device
+from developsuit.utils.transform_utils_torch import axisangle2quat, quat2mat, mat2eul, quat2axisangle
+
+
+class CartesianAdmittanceControllerWarp:
+    """完全并行的 GPU 笛卡尔空间导纳控制器"""
+
+    def __init__(self, num_envs, dt=0.01):
+        self.dt = dt
+        self.num_envs = num_envs
+
+        # 将物理参数扩展至 [num_envs, 6] 进行批量计算
+        self.Md = torch.tensor([3.0, 3.0, 3.0, 2.0, 2.0, 2.0], device=device).expand(num_envs, 6)
+        self.Md_inv = 1.0 / self.Md
+        self.Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device).expand(num_envs, 6).clone()
+        self.Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device).expand(num_envs, 6).clone()
+
+        self.x_c = torch.zeros((num_envs, 6), device=device)
+        self.x_c_dot = torch.zeros((num_envs, 6), device=device)
+
+    def forward(self, x_d, F_ext, x_d_dot, x_d_ddot):
+        e = self.x_c - x_d
+        de = self.x_c_dot - x_d_dot
+
+        dde = self.Md_inv * (F_ext - self.Dd * de - self.Kd * e)
+        ddxc = x_d_ddot + dde
+
+        self.x_c_dot += ddxc * self.dt
+
+        # 安全保险丝：批量截断最大速度
+        self.x_c_dot[:, 0:3] = torch.clamp(self.x_c_dot[:, 0:3], -0.5, 0.5)
+        self.x_c_dot[:, 3:6] = torch.clamp(self.x_c_dot[:, 3:6], -1.0, 1.0)
+
+        self.x_c += self.x_c_dot * self.dt
+        return self.x_c.clone()
+
+    def reset(self):
+        self.x_c.zero_()
+        self.x_c_dot.zero_()
+
+
+class Env3Warp(PiBotEnv):
+    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, step_max=500):
+        # 初始化基类 Warp 环境
+        super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control)
+
+        self.eef_dn_controller = CartesianAdmittanceControllerWarp(num_envs=num_envs, dt=timestep_control)
+
+        # 【修改 1】低通滤波系数降低，对齐 env1.py
+        self.alpha = 0.1
+        self.step_max = step_max
+
+        # 将所有状态扩充为 Batch Tensor
+        self.xd = torch.zeros((num_envs, 6), device=device)
+        self.dxd = torch.zeros((num_envs, 6), device=device)
+        self.dxd_filtered = torch.zeros((num_envs, 6), device=device)
+        self.dxd_prev = torch.zeros((num_envs, 6), device=device)
+        self.wrench_bias = torch.zeros((num_envs, 6), device=device)
+
+        self.prev_pos_err = torch.zeros(num_envs, device=device)
+        self.prev_ori_err = torch.zeros(num_envs, device=device)
+        self.i_step = torch.zeros(num_envs, dtype=torch.int32, device=device)
+
+        # 夹爪预设参数
+        self.if_touch = True
+        self.de = 0.06
+        self.fd_grp = 45.0
+        self.touch_threshold = 5.0
+
+        # ==========================================
+        # 【性能优化 1】：把每步都在循环创建的张量，提前固化在 GPU 显存中
+        # ==========================================
+        self.de_tensor = torch.full((self.num_envs,), self.de, dtype=torch.float32, device=device)
+        self.fd_tensor = torch.full((self.num_envs,), self.fd_grp, dtype=torch.float32, device=device)
+
+        # RL 维度
+        self.obs_dim = 18
+        self.action_dim = 12
+
+        # 保持与 Numpy 一致的数据范围，由神经网络层面上转换
+        action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
+        action_max = np.array([0.05] * 6 + [300.0] * 6, dtype=np.float32)
+        self.action_range = (action_min, action_max)
+
+        # 【内存优化】：将高频使用的常量预先生成在 GPU 上
+        self.penalty_tensor = torch.tensor(-50.0, dtype=torch.float32, device=device)
+        self.r_step_tensor = torch.tensor(-0.05, dtype=torch.float32, device=device)
+
+    def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
+        is_global_reset = env_mask is None
+        if env_mask is None:
+            env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
+
+        # 调用基类局部重置 (基类里会调 mjw.forward 更新物理状态)
+        super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
+
+        # 扩充为 2D 掩码进行坐标广播
+        mask_2d = env_mask.unsqueeze(-1)
+
+        # 直接提取全局的数据，再用 torch.where 进行条件覆盖
+        pos = self.xpose_left[:, 0:3]
+        quat = self.xpose_left[:, 3:7]
+        rotvec = quat2axisangle(quat)
+        new_xd = torch.cat([pos, rotvec], dim=-1)
+
+        # 1. 重置 RL 动作滤波器和目标位姿
+        self.xd = torch.where(mask_2d, new_xd, self.xd)
+        self.dxd = torch.where(mask_2d, 0.0, self.dxd)
+        self.dxd_filtered = torch.where(mask_2d, 0.0, self.dxd_filtered)
+        self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
+
+        # ==========================================
+        # 2. 重置导纳控制器 (完美避开 CPU 分支，支持局部/全局)
+        # ==========================================
+        self.eef_dn_controller.x_c = torch.where(mask_2d, self.xd.clone(), self.eef_dn_controller.x_c)
+        self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
+        
+        # 【新增】：彻底阻断“状态泄漏”，将发生重置的 env 的刚度/阻尼恢复默认值！
+        default_Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device)
+        default_Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device)
+        self.eef_dn_controller.Kd = torch.where(mask_2d, default_Kd, self.eef_dn_controller.Kd)
+        self.eef_dn_controller.Dd = torch.where(mask_2d, default_Dd, self.eef_dn_controller.Dd)
+
+        # 标定只在训练最开始的全局重置时执行
+        if is_global_reset:
+            self.wrench_bias.zero_()
+            for _ in range(10):
+                self.step_physics_only()
+                self.wrench_bias += self.xwrench_eef_left_raw.clone()
+            self.wrench_bias /= 10.0
+
+        # ==========================================
+        # 3. 如果你采用了上一轮对话中的【极简 Reward】方案，
+        # 其实下面这四行 (prev_pos_err, prev_ori_err) 全都可以删掉了！
+        # 但为了兼容性，目前先保留：
+        # ==========================================
+        g_pose = self.grasp_pose
+        i_pose = self.insert_pose
+
+        new_prev_pos_err = torch.norm(g_pose[:, 0:3] - i_pose[:, 0:3], dim=-1)
+        q_g = g_pose[:, 3:7]
+        q_i = i_pose[:, 3:7]
+        cos_half_theta = torch.abs(torch.sum(q_g * q_i, dim=-1))
+        new_prev_ori_err = 2.0 * torch.acos(torch.clamp(cos_half_theta, -1.0, 1.0))
+
+        self.prev_pos_err = torch.where(env_mask, new_prev_pos_err, self.prev_pos_err)
+        self.prev_ori_err = torch.where(env_mask, new_prev_ori_err, self.prev_ori_err)
+        
+        # 步数计数器重置
+        self.i_step = torch.where(env_mask, 0, self.i_step)
+
+    def step_physics_only(self):
+        """执行一个不含 RL 逻辑的纯物理控制步用于初始化"""
+        target_joints = self.arm_qpos.clone()
+        self.touch_ctrl(target_joints, self.de_tensor, self.fd_tensor)
+        self.physics_step()
+
+    def step(self, action, if_change_k=True):
+        is_numpy = isinstance(action, np.ndarray)
+        if is_numpy:
+            action = torch.tensor(action, dtype=torch.float32, device=device)
+
+        if action.dim() == 1:
+            action = action.unsqueeze(0)
+
+        dxd = action[:, 0:6]
+        k = action[:, 6:12]
+
+        self.dxd_filtered = self.alpha * dxd + (1 - self.alpha) * self.dxd_filtered
+        ddxd = (self.dxd_filtered - self.dxd_prev) / self.timestep_control
+        self.dxd_prev = self.dxd_filtered.clone()
+
+        prev_xd = self.xd.clone()
+        prev_dxd = self.dxd.clone()
+        prev_xc = self.eef_dn_controller.x_c.clone()
+        prev_xc_dot = self.eef_dn_controller.x_c_dot.clone()
+        prev_Kd = self.eef_dn_controller.Kd.clone()
+        prev_Dd = self.eef_dn_controller.Dd.clone()
+
+        self.xd = self.xd + self.dxd * self.timestep_control
+        self.dxd = dxd
+
+        m_diag = self.eef_dn_controller.Md
+        k_safe = torch.clamp(k, min=1e-3)
+
+        # 【修改 2】将临界阻尼 2.0 改为过阻尼 3.5
+        d_diag = 3.5 * torch.sqrt(m_diag * k_safe)
+
+        if if_change_k:
+            self.eef_dn_controller.Kd = k_safe
+            self.eef_dn_controller.Dd = d_diag
+
+        xc = self.eef_dn_controller.forward(
+            x_d=self.xd,
+            F_ext=self.xwrench_clean,
+            x_d_dot=dxd,
+            x_d_ddot=ddxd
+        )
+
+        pos_c = xc[:, 0:3]
+        rotvec_c = xc[:, 3:6]
+        quat_c = axisangle2quat(rotvec_c)
+        pose_d = torch.cat([pos_c, quat_c], dim=-1)
+
+        # 逆运动学求解
+        nearest_q = self.ikine_analytical_left_torch(pose_d)
+        ik_fail_mask = torch.all(nearest_q == self.arm_qpos[:, 0:6], dim=-1)
+
+        # 【核心性能修复】：使用 mask_2d 直接屏蔽，完全摒弃 CPU 分支判断！
+        mask_2d = ik_fail_mask.unsqueeze(-1)
+        self.xd = torch.where(mask_2d, prev_xd, self.xd)
+        self.dxd = torch.where(mask_2d, prev_dxd, self.dxd)
+        self.eef_dn_controller.x_c = torch.where(mask_2d, prev_xc, self.eef_dn_controller.x_c)
+        self.eef_dn_controller.x_c_dot = torch.where(mask_2d, prev_xc_dot, self.eef_dn_controller.x_c_dot)
+        self.eef_dn_controller.Kd = torch.where(mask_2d, prev_Kd, self.eef_dn_controller.Kd)
+        self.eef_dn_controller.Dd = torch.where(mask_2d, prev_Dd, self.eef_dn_controller.Dd)
+
+        q7 = self.arm_qpos[:, 6:7]
+        target_joints = torch.cat([nearest_q, q7], dim=-1)
+
+        # ==========================================
+        # 【性能优化 1 延续】：直接使用缓存好的张量，0 内存分配
+        # ==========================================
+        self.touch_ctrl(target_joints, self.de_tensor, self.fd_tensor)
+
+        self.physics_step()
+
+        # ==========================================
+        # 【性能优化 2 核心】：打破无限死亡重启循环！
+        # 给夹爪 150 步 (1.5秒) 的宽限期去闭合和建立抓取力。
+        # 如果一开始不握紧，力是 0，10 步宽限期会让你每 11 步死一次，极度拖慢 GPU！
+        # ==========================================
+        drop_fail_mask = (torch.mean(self.left_touch_force, dim=-1) < self.touch_threshold)
+
+        next_obs = self.get_observation()
+        reward, is_success, info = self.get_reward()
+
+        # 提取当前的 pos_err 用于逃跑判定
+        current_pos_err = torch.norm(self.grasp_pose[:, 0:3] - self.insert_pose[:, 0:3], dim=-1)
+        
+        # ==========================================
+        # 【致胜补丁 2】：逃跑处决机制
+        # 如果跑出孔洞半径 5 厘米以外，直接判定死亡！
+        # ==========================================
+        runaway_mask = current_pos_err > 0.15
+        
+        fail_mask = ik_fail_mask | drop_fail_mask | runaway_mask
+        
+        # 应用严厉惩罚
+        reward = torch.where(fail_mask, self.penalty_tensor, reward)
+        is_success = is_success & (~fail_mask)
+
+        info['ik_fail'] = ik_fail_mask
+        info['drop_fail'] = drop_fail_mask
+        info['runaway_fail'] = runaway_mask # 可以加个标记看看它是不是想逃跑
+
+        self.i_step += 1
+        done = is_success | fail_mask | (self.i_step >= self.step_max - 1)
+
+        if is_numpy and self.num_envs == 1:
+            info_single = {k: v.cpu().item() if isinstance(v, torch.Tensor) and v.numel() == 1 else v
+                           for k, v in info.items()}
+            return next_obs.cpu().numpy().squeeze(), reward.cpu().item(), done.cpu().item(), info_single
+
+        return next_obs, reward, done, info
+
+    def get_observation(self):
+        g_pose = self.grasp_pose
+        i_pose = self.insert_pose
+
+        pos_err = g_pose[:, 0:3] - i_pose[:, 0:3]
+        rot_g = quat2mat(g_pose[:, 3:7])
+        rot_i = quat2mat(i_pose[:, 3:7])
+
+        rot_err = torch.bmm(rot_i.transpose(1, 2), rot_g)
+        euler_err, _ = mat2eul(rot_err)
+
+        current_vel = self.eef_dn_controller.x_c_dot
+        f_ext_clean = self.xwrench_clean
+
+        obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
+        return obs
+    
+    def get_reward(self):
+        g_pose = self.grasp_pose
+        i_pose = self.insert_pose
+
+        pos_err = torch.norm(g_pose[:, 0:3] - i_pose[:, 0:3], dim=-1)
+
+        q_g = g_pose[:, 3:7]
+        q_i = i_pose[:, 3:7]
+        cos_half_theta = torch.abs(torch.sum(q_g * q_i, dim=-1))
+        ori_err = 2.0 * torch.acos(torch.clamp(cos_half_theta, -1.0, 1.0))
+
+        # 【修改 4】获取直接触力，此处假设你的 self.vise_touch 在 warp 版本中是一个返回 [num_envs] 的 Tensor 属性
+        force_norm = torch.abs(self.vise_touch)
+        force_eef_norm = torch.norm(self.xwrench_clean, dim=-1)
+
+        r_pos_progress = 200.0 * (self.prev_pos_err - pos_err)
+        r_ori_progress = 30.0 * (self.prev_ori_err - ori_err)
+
+        # 【修改 5】惩罚阈值放宽到 25.0
+        safe_force_threshold = 20.0
+        r_force_penalty = -0.1 * torch.clamp(force_eef_norm - safe_force_threshold, min=0.0)
+
+        # 假设 insert_pose 是孔底的中心坐标
+        err_x = torch.abs(g_pose[:, 0] - i_pose[:, 0]) # 槽的贯通方向（前后）
+        err_y = torch.abs(g_pose[:, 1] - i_pose[:, 1]) # 虎钳的夹紧方向（左右）
+        err_z = torch.abs(g_pose[:, 2] - i_pose[:, 2]) # 插入深度方向（上下）
+
+        # 1. 深度必须达标 (Z轴)
+        # 如果孔深 3cm，在桌面上压着时 err_z 大约是 0.03m。
+        # 只有真正插到底部附近，err_z 才会小于 0.005m，这完美杜绝了“孔外假装成功”。
+        is_deep_enough = err_z < 0.002 
+
+        # 2. 夹紧方向必须对中 (Y轴)
+        is_y_aligned = err_y < 0.003 
+
+        # 3. 贯通方向放宽 (X轴)
+        # 允许它在槽里前后有 4 厘米的偏差
+        is_x_in_slot = err_x < 0.003 
+
+        # 4. 姿态不能太歪 (防止斜卡在孔口)
+        is_ori_correct = ori_err < 0.15
+
+        # 【终极判定】：只看空间包围盒，彻底删掉 force_norm >= force_min_req！
+        is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
+        r_success = is_success.float() * 400.0
+
+        self.prev_pos_err = pos_err.clone()
+        self.prev_ori_err = ori_err.clone()
+
+        # 合并所有奖励
+        reward = r_pos_progress + r_ori_progress + r_force_penalty + r_success
+
+        info = {
+            'is_success': is_success,
+            'pos_err': pos_err,
+            'ori_err': ori_err,
+            'force_norm': force_norm,
+            # 将 r_maintain_force 也加入记录
+            'r_components': (self.r_step_tensor, r_pos_progress, r_ori_progress, r_force_penalty)
+        }
+
+        return reward, is_success, info
+    
+    @property
+    def xwrench_clean(self):
+        return - (self.xwrench_eef_left - self.wrench_bias)

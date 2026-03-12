@@ -19,8 +19,10 @@ class PiBot_left:
         self.joint_lefts = [self.mjcf_root.find("joint", name) for name in joint_name_left]
         joint_name_left_gripper = ["Left_1_Joint_gripper_left"]
         self.joint_left_grippers = [self.mjcf_root.find("joint", name) for name in joint_name_left_gripper]
-        joint_vise_name = ["vise_front_joint", "vise_back_joint"]
-        self.vise_joints = [self.mjcf_root.find("joint", name) for name in joint_vise_name]
+        joint_vise_open_name = ["vise_front_joint", "vise_back_joint"]
+        self.vise_open_joints = [self.mjcf_root.find("joint", name) for name in joint_vise_open_name]
+        joint_vise_base_name = ["vise_x_joint", "vise_y_joint"]
+        self.vise_base_joints = [self.mjcf_root.find("joint", name) for name in joint_vise_base_name]
 
         self.eef_site_name = ["end_effector_left"]
         self.eef_site = [self.mjcf_root.find("site", name) for name in self.eef_site_name]

@@ -1,3 +1,13 @@
+import os, sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+RESULT_ROOT = PROJECT_ROOT / "result"
+LOG_ROOT = PROJECT_ROOT / "log"
+
 from developsuit.envs.pibot_base_env.pibotenv_left import PiBotEnv
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,7 +22,7 @@ if_plot = True
 # 保存pre put状态
 if_save_env = True
 # if_env_env = False
-env_save_path = f"../result/demo_grasp_stock_left/state_pre_put.npz"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 if_load_env = False
 # if_load_env = True
 
@@ -132,15 +142,20 @@ def grasp_stock():
         target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
         sub_step_move(target_end, 1500, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
 
+        # 5. 移动到插入点上方
+        print("5. Lifted stock, moving above insertion point...")
+        target_end = my_env.insert_pose + np.array([0., 0., 0.05, 0., 0., 0., 0.])
+        sub_step_move(target_end, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
+
         if if_save_env:
             # 确保保存目录存在
-            os.makedirs(os.path.dirname(env_save_path), exist_ok=True)
+            env_save_path.parent.mkdir(parents=True, exist_ok=True)
 
             # 1. 保存底层物理与控制器状态
             my_env.save_environment_state(env_save_path)
 
             # 2. 【新增】：单独保存当前 demo 的期望位姿 (target_x 和 target_q)
-            target_save_path = env_save_path.replace(".npz", "_target.npz")
+            target_save_path = env_save_path.with_name(env_save_path.stem + "_target.npz")
             np.savez(target_save_path, target_x=target_x, target_q=target_q)
 
             print(f"[*] 环境底层状态已保存至: {env_save_path}")
@@ -151,7 +166,7 @@ def grasp_stock():
         my_env.load_environment_state(env_save_path)
 
         # 2. 单独加载 target 状态作为 RL 初始的目标点
-        target_save_path = env_save_path.replace(".npz", "_target.npz")
+        target_save_path = env_save_path.with_name(env_save_path.stem + "_target.npz")
         target_data = np.load(target_save_path)
 
         # 拿回你的 target_x 和 target_q
