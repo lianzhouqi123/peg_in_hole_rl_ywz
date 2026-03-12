@@ -40,6 +40,7 @@ show_mode = "show"
 
 # 测试选项
 deterministic_test = False
+deterministic_test = True
 done_stop = False
 # done_stop = True
 done_sleep = True

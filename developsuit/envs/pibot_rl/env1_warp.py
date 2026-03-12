@@ -75,9 +75,16 @@ class Env1Warp(PiBotEnv):
         self.de_tensor = torch.full((self.num_envs,), self.de, dtype=torch.float32, device=device)
         self.fd_tensor = torch.full((self.num_envs,), self.fd_grp, dtype=torch.float32, device=device)
 
-        # RL 维度
-        self.obs_dim = 18
+        # ==========================================
+        # 【修改】RL 维度与历史堆叠 (Frame Stacking)
+        # ==========================================
+        self.history_len = 5 # 记录过去 5 步的数据
+        self.single_obs_dim = 18 # 单帧数据的维度
+        self.obs_dim = self.single_obs_dim * self.history_len # 总观测维度变为 90
         self.action_dim = 12
+
+        # 预分配历史记录 Buffer [num_envs, 5, 18]
+        self.obs_history = torch.zeros((self.num_envs, self.history_len, self.single_obs_dim), dtype=torch.float32, device=device)
 
         # 保持与 Numpy 一致的数据范围，由神经网络层面上转换
         action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
@@ -147,7 +154,17 @@ class Env1Warp(PiBotEnv):
 
         self.prev_pos_err = torch.where(env_mask, new_prev_pos_err, self.prev_pos_err)
         self.prev_ori_err = torch.where(env_mask, new_prev_ori_err, self.prev_ori_err)
-        
+
+        # ==========================================
+        # 4. 历史观测堆叠：重置时填满历史 Buffer
+        # ==========================================
+        initial_frame = self._get_single_frame()
+        # 扩展 mask 以匹配 3D 的 obs_history: [num_envs, 1, 1]
+        mask_3d = env_mask.view(-1, 1, 1) 
+        # 把初始帧复制 5 份填满整个历史窗口
+        initial_frame_expanded = initial_frame.unsqueeze(1).expand(-1, self.history_len, -1)
+        self.obs_history = torch.where(mask_3d, initial_frame_expanded, self.obs_history)
+
         # 步数计数器重置
         self.i_step = torch.where(env_mask, 0, self.i_step)
 
@@ -234,7 +251,18 @@ class Env1Warp(PiBotEnv):
         # ==========================================
         drop_fail_mask = (torch.mean(self.left_touch_force, dim=-1) < self.touch_threshold)
 
+        # ==========================================
+        # 历史观测堆叠：推入最新帧并剔除最老帧
+        # ==========================================
+        current_frame = self._get_single_frame()
+        # 所有旧数据向左移一位 (t-4 <- t-3, t-3 <- t-2 ...)
+        self.obs_history[:, :-1] = self.obs_history[:, 1:].clone()
+        # 最新的一帧放到最右侧
+        self.obs_history[:, -1] = current_frame
+
+        # 直接获取展平后的 90 维历史向量
         next_obs = self.get_observation()
+        
         reward, is_success, info = self.get_reward()
 
         # 提取当前的 pos_err 用于逃跑判定
@@ -266,7 +294,8 @@ class Env1Warp(PiBotEnv):
 
         return next_obs, reward, done, info
 
-    def get_observation(self):
+    def _get_single_frame(self):
+        """计算当前物理步的单帧 18 维特征"""
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
@@ -280,16 +309,21 @@ class Env1Warp(PiBotEnv):
         current_vel = self.eef_dn_controller.x_c_dot
         f_ext_clean = self.xwrench_clean
 
-        obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
-        return obs
+        single_obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
+        return single_obs
+
+    def get_observation(self):
+        """返回展平的历史堆叠特征 [num_envs, 90] 喂给神经网络"""
+        return self.obs_history.view(self.num_envs, -1)
     
     def get_reward(self):
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
         pos_err = torch.norm(g_pose[:, 0:3] - i_pose[:, 0:3], dim=-1)
-        xy_err = torch.norm(g_pose[:, 0:2] - i_pose[:, 0:2], dim=-1)
-        z_err = torch.norm(g_pose[:, 2:3] - i_pose[:, 2:3], dim=-1)
+        err_x = torch.abs(g_pose[:, 0] - i_pose[:, 0]) # 槽的贯通方向（前后）
+        err_y = torch.abs(g_pose[:, 1] - i_pose[:, 1]) # 虎钳的夹紧方向（左右）
+        err_z = torch.abs(g_pose[:, 2] - i_pose[:, 2]) # 插入深度方向（上下）
 
         q_g = g_pose[:, 3:7]
         q_i = i_pose[:, 3:7]
@@ -308,8 +342,20 @@ class Env1Warp(PiBotEnv):
         r_force_penalty = -0.1 * torch.clamp(force_eef_norm - safe_force_threshold, min=0.0)
 
         # 【修改 7】成功条件与终极大奖
-        force_min_req = 1.0
-        is_success = (xy_err < 0.005) & (z_err < 0.002) & (ori_err < 0.15) & (force_norm >= force_min_req)
+        is_deep_enough = err_z < 0.002 
+
+        # 2. 夹紧方向必须对中 (Y轴)
+        is_y_aligned = err_y < 0.005
+
+        # 3. 贯通方向放宽 (X轴)
+        # 允许它在槽里前后有 4 厘米的偏差
+        is_x_in_slot = err_x < 0.005
+
+        # 4. 姿态不能太歪 (防止斜卡在孔口)
+        is_ori_correct = ori_err < 0.15
+
+        # 【终极判定】：只看空间包围盒，彻底删掉 force_norm >= force_min_req！
+        is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
 
         # 提升成功大奖到 300.0，让它成为绝对的全局最优解
         r_success = is_success.float() * 300.0
