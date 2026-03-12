@@ -316,11 +316,11 @@ class Env2Warp(PiBotEnv):
         is_deep_enough = err_z < 0.002 
 
         # 2. 夹紧方向必须对中 (Y轴)
-        is_y_aligned = err_y < 0.003 
+        is_y_aligned = err_y < 0.005
 
         # 3. 贯通方向放宽 (X轴)
         # 允许它在槽里前后有 4 厘米的偏差
-        is_x_in_slot = err_x < 0.003 
+        is_x_in_slot = err_x < 0.005
 
         # 4. 姿态不能太歪 (防止斜卡在孔口)
         is_ori_correct = ori_err < 0.15

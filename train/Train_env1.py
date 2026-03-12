@@ -29,7 +29,7 @@ run_mode = "test"
 
 # 路径设置
 save_file = RESULT_ROOT / "1" / "102"
-load_file_test = RESULT_ROOT / "warp_train_1" / "104"
+load_file_test = RESULT_ROOT / "warp_train_1" / "105"
 # load_file_test = RESULT_ROOT / "warp_train_1" / "201"
 load_epi_test = None
 # load_epi_test = 400
@@ -75,7 +75,7 @@ config = {
     'env_load_path': env_load_path,
 
     'if_vise_open_rdm': False,
-    'if_vise_base_rdm': False,
+    'if_vise_base_rdm': True,
 }
 def main():
     # ================= 2. 实例化对象 =================
@@ -184,7 +184,7 @@ def main():
             if env_load_path:
                 env.load_environment_state(env_load_path)
 
-            env.reset(if_reset_data=True, if_vise_open_rdm=config.get('if_vise_open_rdm'))
+            env.reset(if_reset_data=True, if_vise_open_rdm=config.get('if_vise_open_rdm'), if_vise_base_rdm=config.get('if_vise_base_rdm'))
             obs = env.get_observation()
             episode_reward = 0.0
             max_steps = env.step_max if hasattr(env, 'step_max') else config.get('num_steps', 500)

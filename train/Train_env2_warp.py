@@ -77,13 +77,13 @@ config = {
     'min_lr': 0.0,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 1000,
-    'save_freq': 100,
+    'max_episodes': 2500,
+    'save_freq': 1000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
 
     'if_vise_open_rdm': False,
-    'if_vise_base_rdm': False,
+    'if_vise_base_rdm': True,
 
 }
 
