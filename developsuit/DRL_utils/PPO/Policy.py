@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from pathlib import Path
 
 
 def update_linear_schedule(optimizer, epoch, total_num_epochs, initial_lr, min_lr=0.0):
@@ -144,12 +145,13 @@ class PPO:
         self.critic.eval()
 
     def load_net(self, save_file, name=None):
+        save_dir = Path(save_file)
         if name is None:
-            actor_path = save_file + "actor.pth"
-            critic_path = save_file + "critic.pth"
+            actor_path = save_dir / "actor.pth"
+            critic_path = save_dir / "critic.pth"
         else:
-            actor_path = save_file + "actor" + name + ".pth"
-            critic_path = save_file + "critic" + name + ".pth"
+            actor_path = save_dir / f"actor{name}.pth"
+            critic_path = save_dir / f"critic{name}.pth"
 
         # 1. 先把字典加载到内存里
         actor_state_dict = torch.load(actor_path, map_location=self.device, weights_only=True)
@@ -167,9 +169,11 @@ class PPO:
         self.critic.load_state_dict(critic_state_dict)
 
     def save_net(self, save_file, name=None):
+        save_dir = Path(save_file)
+        save_dir.mkdir(parents=True, exist_ok=True)
         if name is None:
-            torch.save(self.actor.state_dict(), f"{save_file}/actor.pth")
-            torch.save(self.critic.state_dict(), f"{save_file}/critic.pth")
+            torch.save(self.actor.state_dict(), save_dir / "actor.pth")
+            torch.save(self.critic.state_dict(), save_dir / "critic.pth")
         else:
-            torch.save(self.actor.state_dict(), f"{save_file}/actor" + name + ".pth")
-            torch.save(self.critic.state_dict(), f"{save_file}/critic" + name + ".pth")
+            torch.save(self.actor.state_dict(), save_dir / f"actor{name}.pth")
+            torch.save(self.critic.state_dict(), save_dir / f"critic{name}.pth")

@@ -1,8 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="PiBot_with_stock">
     <compiler angle="radian" meshdir="meshes" balanceinertia="true"/>
-    <option cone="elliptic" impratio="10"/>
-    <option iterations="20" tolerance="1e-4"/>
+    <option cone="elliptic" impratio="100"/>
+    <option iterations="20" tolerance="1e-5"/>
 
     <asset>
         <mesh name="rm65_base_link" file="rm_65_arm/base_link.STL"/>
@@ -69,40 +69,48 @@
                 <!--              contype="0" conaffinity="0" group="1" density="0" rgba="0.6 0.6 0.6 1" />-->
                 <geom name="desk_boss_cnt" pos="0 0 0.05" type="box" size="0.125 0.125 0.05" rgba="0.6 0.6 0.6 1"/>
             </body>
+            <body name="vise_x_axis">
+                  <inertial pos="0 0 0" mass="100" diaginertia="10 10 10"/>
+                  <joint name="vise_x_joint" type="slide" axis="1 0 0" armature="1000" frictionloss="1000" damping="1000"/>
+                  <body name="vise_y_axis">
+                        <inertial pos="0 0 0" mass="100" diaginertia="10 10 10"/>
+                        <joint name="vise_y_joint" type="slide" axis="0 1 0" armature="1000" frictionloss="1000" damping="1000"/>
+                        <body name="vise" pos="0.125 0 0." quat="0.707105 0 0 0.707108">
+                              <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" mesh="vise_visual" pos="0 0 0.2007"
+                                    rgba="0.6 0.6 0.9 1"/>
 
-            <body name="vise" pos="0.125 0 0." quat="0.707105 0 0 0.707108">
-                <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" mesh="vise_visual" pos="0 0 0.2007"
-                      rgba="0.6 0.6 0.9 1"/>
+                              <geom name="vise_base_1" type="mesh" mesh="vise_base_1" pos="0 0 0" rgba="1 0 0 0"/>
+                              <geom name="vise_base_2" type="mesh" mesh="vise_base_2" pos="0 0 0.087" rgba="1 0 0 0"/>
+                              <geom name="vise_base_3_right" type="mesh" mesh="vise_base_3" pos="0 0 0.087" rgba="1 0 0 0"/>
+                              <geom name="vise_base_3_left" type="mesh" mesh="vise_base_3" pos="0 0 0.087" quat="0 0 0 1"
+                                    rgba="1 0 0 0"/>
+                              <geom name="vise_1" type="mesh" mesh="vise_1" pos="0 0 0.117" rgba="1 0 0 0"/>
+                              <!--        <geom name="vise_2_front1" type="mesh" mesh="vise_2" pos="0 0 0.1857" rgba="0 1 0 0" />-->
+                              <geom name="vise_2_front" type="box" size="0.04 0.03025 0.0075" pos="0 -0.0423 0.1932" rgba="1 0 0 0"/>
+                              <!--        <geom name="vise_2_back1" type="mesh" mesh="vise_2" pos="0 0 0.1857" quat="0 0 0 1" rgba="0 1 0 0" />-->
+                              <geom name="vise_2_back" type="box" size="0.04 0.03025 0.0075" pos="0 0.0423 0.1932" rgba="1 0 0 0"/>
 
-                <geom name="vise_base_1" type="mesh" mesh="vise_base_1" pos="0 0 0" rgba="1 0 0 0"/>
-                <geom name="vise_base_2" type="mesh" mesh="vise_base_2" pos="0 0 0.087" rgba="1 0 0 0"/>
-                <geom name="vise_base_3_right" type="mesh" mesh="vise_base_3" pos="0 0 0.087" rgba="1 0 0 0"/>
-                <geom name="vise_base_3_left" type="mesh" mesh="vise_base_3" pos="0 0 0.087" quat="0 0 0 1"
-                      rgba="1 0 0 0"/>
-                <geom name="vise_1" type="mesh" mesh="vise_1" pos="0 0 0.117" rgba="1 0 0 0"/>
-                <!--        <geom name="vise_2_front1" type="mesh" mesh="vise_2" pos="0 0 0.1857" rgba="0 1 0 0" />-->
-                <geom name="vise_2_front" type="box" size="0.04 0.03025 0.0075" pos="0 -0.0423 0.1932" rgba="1 0 0 0"/>
-                <!--        <geom name="vise_2_back1" type="mesh" mesh="vise_2" pos="0 0 0.1857" quat="0 0 0 1" rgba="0 1 0 0" />-->
-                <geom name="vise_2_back" type="box" size="0.04 0.03025 0.0075" pos="0 0.0423 0.1932" rgba="1 0 0 0"/>
+                              <body name="vise_front_body" pos="0 -0.052 0.2117"> <!-- 闭合71mm ~ 78mm -->
+                                    <joint name="vise_front_joint" type="slide" axis="0 -1 0" armature="1000" frictionloss="1000" damping="1000" range="0.0 0.0035"/>
+                                    <geom name="vise_3_front" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
+                                    <geom name="vise_4_front" type="mesh" mesh="vise_4" pos="0 0 0.011" rgba="1 0 0 1"/>
+                                    <site name="vise_front_site" type="box" size="0.04 0.02 0.002" pos="0 0.0365 -0.011" rgba="0 1 0 0"/>
+                                    <site name="vise_surface_front_site" type="box" size="0.04 0.0165 0.005" pos="0 0 0.011" rgba="0 1 0 0"/>
+                              </body>
 
-                <body name="vise_front_body" pos="0 -0.052 0.2117"> <!-- 闭合71mm ~ 78mm -->
-                    <joint name="vise_front_joint" type="slide" axis="0 -1 0" armature="1000" frictionloss="1000"
-                           damping="1000" range="0.0 0.0035"/>
-                    <geom name="vise_3_front" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
-                    <geom name="vise_4_front" type="mesh" mesh="vise_4" pos="0 0 0.011" rgba="1 0 0 1"/>
-                    <site name="vise_front_site" type="box" size="0.04 0.02 0.002" pos="0 0.0365 -0.011" rgba="0 1 0 1"/>
-                </body>
+                              <body name="vise_back_body" pos="0 0.052 0.2117">
+                                    <joint name="vise_back_joint" type="slide" axis="0 1 0" armature="1000" frictionloss="1000"
+                                          damping="1000" range="0.0 0.0035"/>
+                                    <geom name="vise_3_back" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
+                                    <geom name="vise_4_back" type="mesh" mesh="vise_4" pos="0 0 0.011" quat="0 0 0 1" rgba="1 0 0 1"/>
+                                    <site name="vise_back_site" type="box" size="0.04 0.02 0.002" pos="0 -0.0365 -0.011" rgba="0 1 0 0"/>
+                                    <site name="vise_surface_back_site" type="box" size="0.04 0.0165 0.005" pos="0 0 0.011" rgba="0 1 0 0"/>
+                              </body>
 
-                <body name="vise_back_body" pos="0 0.052 0.2117">
-                    <joint name="vise_back_joint" type="slide" axis="0 1 0" armature="1000" frictionloss="1000"
-                           damping="1000" range="0.0 0.0035"/>
-                    <geom name="vise_3_back" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
-                    <geom name="vise_4_back" type="mesh" mesh="vise_4" pos="0 0 0.011" quat="0 0 0 1" rgba="1 0 0 1"/>
-                    <site name="vise_back_site" type="box" size="0.04 0.02 0.002" pos="0 -0.0365 -0.011" rgba="0 1 0 1"/>
-                </body>
-
-                <!--        接触面比底面高0.2007-->
-                <site name="insert_site" pos="0 0 0.2487" quat="0 -1 0 0" type="sphere" size="0.01" rgba="1 0 0 1"/>
+                              <!--        接触面比底面高0.2007-->
+                              <site name="insert_site" pos="0 0 0.2487" quat="0 -1 0 0" type="sphere" size="0.01" rgba="1 0 0 1"/>
+                        </body>
+                  </body>
             </body>
         </body>
 
@@ -335,6 +343,8 @@
         <torque name="T_eef_left" site="eef_left_wrench"/>
         <touch name="vise_front_touch" site="vise_front_site" />
         <touch name="vise_back_touch" site="vise_back_site" />
+        <touch name="vise_surface_front_touch" site="vise_surface_front_site" />
+        <touch name="vise_surface_back_touch" site="vise_surface_back_site" />
     </sensor>
 
 </mujoco>

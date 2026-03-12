@@ -75,48 +75,60 @@ class Env1Warp(PiBotEnv):
         self.de_tensor = torch.full((self.num_envs,), self.de, dtype=torch.float32, device=device)
         self.fd_tensor = torch.full((self.num_envs,), self.fd_grp, dtype=torch.float32, device=device)
 
-        # RL 维度
-        self.obs_dim = 18
+        # ==========================================
+        # 【修改】RL 维度与历史堆叠 (Frame Stacking)
+        # ==========================================
+        self.history_len = 5 # 记录过去 5 步的数据
+        self.single_obs_dim = 18 # 单帧数据的维度
+        self.obs_dim = self.single_obs_dim * self.history_len # 总观测维度变为 90
         self.action_dim = 12
+
+        # 预分配历史记录 Buffer [num_envs, 5, 18]
+        self.obs_history = torch.zeros((self.num_envs, self.history_len, self.single_obs_dim), dtype=torch.float32, device=device)
 
         # 保持与 Numpy 一致的数据范围，由神经网络层面上转换
         action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
-        action_max = np.array([0.05] * 6 + [500.0] * 6, dtype=np.float32)
+        action_max = np.array([0.05] * 6 + [300.0] * 6, dtype=np.float32)
         self.action_range = (action_min, action_max)
 
         # 【内存优化】：将高频使用的常量预先生成在 GPU 上
-        self.penalty_tensor = torch.tensor(-100.0, dtype=torch.float32, device=device)
-        self.r_step_tensor = torch.tensor(-0.1, dtype=torch.float32, device=device)
-        self.r_maintain_true = torch.tensor(1.0, dtype=torch.float32, device=device)
-        self.r_maintain_false = torch.tensor(0.0, dtype=torch.float32, device=device)
+        self.penalty_tensor = torch.tensor(-50.0, dtype=torch.float32, device=device)
+        self.r_step_tensor = torch.tensor(-0.05, dtype=torch.float32, device=device)
 
-    def reset(self, if_reset_data=False, if_vise_rdm=False, env_mask=None):
+    def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
         is_global_reset = env_mask is None
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
-        # 调用基类局部重置
-        super().reset(if_reset_data=if_reset_data, if_vise_rdm=if_vise_rdm, env_mask=env_mask)
+        # 调用基类局部重置 (基类里会调 mjw.forward 更新物理状态)
+        super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
 
         # 扩充为 2D 掩码进行坐标广播
         mask_2d = env_mask.unsqueeze(-1)
 
-        # 【性能修复】：直接提取全局的数据，再用 torch.where 进行条件覆盖
+        # 直接提取全局的数据，再用 torch.where 进行条件覆盖
         pos = self.xpose_left[:, 0:3]
         quat = self.xpose_left[:, 3:7]
         rotvec = quat2axisangle(quat)
         new_xd = torch.cat([pos, rotvec], dim=-1)
 
+        # 1. 重置 RL 动作滤波器和目标位姿
         self.xd = torch.where(mask_2d, new_xd, self.xd)
         self.dxd = torch.where(mask_2d, 0.0, self.dxd)
         self.dxd_filtered = torch.where(mask_2d, 0.0, self.dxd_filtered)
         self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
 
-        if is_global_reset:
-            self.eef_dn_controller.reset()
-
+        # ==========================================
+        # 2. 重置导纳控制器 (完美避开 CPU 分支，支持局部/全局)
+        # ==========================================
         self.eef_dn_controller.x_c = torch.where(mask_2d, self.xd.clone(), self.eef_dn_controller.x_c)
         self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
+        
+        # 【新增】：彻底阻断“状态泄漏”，将发生重置的 env 的刚度/阻尼恢复默认值！
+        default_Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device)
+        default_Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device)
+        self.eef_dn_controller.Kd = torch.where(mask_2d, default_Kd, self.eef_dn_controller.Kd)
+        self.eef_dn_controller.Dd = torch.where(mask_2d, default_Dd, self.eef_dn_controller.Dd)
 
         # 标定只在训练最开始的全局重置时执行
         if is_global_reset:
@@ -126,7 +138,11 @@ class Env1Warp(PiBotEnv):
                 self.wrench_bias += self.xwrench_eef_left_raw.clone()
             self.wrench_bias /= 10.0
 
-        # 获取全体位姿并条件替换，避开了不定长数组切片带来的开销
+        # ==========================================
+        # 3. 如果你采用了上一轮对话中的【极简 Reward】方案，
+        # 其实下面这四行 (prev_pos_err, prev_ori_err) 全都可以删掉了！
+        # 但为了兼容性，目前先保留：
+        # ==========================================
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
@@ -138,6 +154,18 @@ class Env1Warp(PiBotEnv):
 
         self.prev_pos_err = torch.where(env_mask, new_prev_pos_err, self.prev_pos_err)
         self.prev_ori_err = torch.where(env_mask, new_prev_ori_err, self.prev_ori_err)
+
+        # ==========================================
+        # 4. 历史观测堆叠：重置时填满历史 Buffer
+        # ==========================================
+        initial_frame = self._get_single_frame()
+        # 扩展 mask 以匹配 3D 的 obs_history: [num_envs, 1, 1]
+        mask_3d = env_mask.view(-1, 1, 1) 
+        # 把初始帧复制 5 份填满整个历史窗口
+        initial_frame_expanded = initial_frame.unsqueeze(1).expand(-1, self.history_len, -1)
+        self.obs_history = torch.where(mask_3d, initial_frame_expanded, self.obs_history)
+
+        # 步数计数器重置
         self.i_step = torch.where(env_mask, 0, self.i_step)
 
     def step_physics_only(self):
@@ -223,16 +251,38 @@ class Env1Warp(PiBotEnv):
         # ==========================================
         drop_fail_mask = (torch.mean(self.left_touch_force, dim=-1) < self.touch_threshold)
 
+        # ==========================================
+        # 历史观测堆叠：推入最新帧并剔除最老帧
+        # ==========================================
+        current_frame = self._get_single_frame()
+        # 所有旧数据向左移一位 (t-4 <- t-3, t-3 <- t-2 ...)
+        self.obs_history[:, :-1] = self.obs_history[:, 1:].clone()
+        # 最新的一帧放到最右侧
+        self.obs_history[:, -1] = current_frame
+
+        # 直接获取展平后的 90 维历史向量
         next_obs = self.get_observation()
+        
         reward, is_success, info = self.get_reward()
 
-        # 【修改 3】应用 -100 惩罚并统一结算
-        fail_mask = ik_fail_mask | drop_fail_mask
+        # 提取当前的 pos_err 用于逃跑判定
+        current_pos_err = torch.norm(self.grasp_pose[:, 0:3] - self.insert_pose[:, 0:3], dim=-1)
+        
+        # ==========================================
+        # 【致胜补丁 2】：逃跑处决机制
+        # 如果跑出孔洞半径 5 厘米以外，直接判定死亡！
+        # ==========================================
+        runaway_mask = current_pos_err > 0.15
+        
+        fail_mask = ik_fail_mask | drop_fail_mask | runaway_mask
+        
+        # 应用严厉惩罚
         reward = torch.where(fail_mask, self.penalty_tensor, reward)
         is_success = is_success & (~fail_mask)
 
         info['ik_fail'] = ik_fail_mask
         info['drop_fail'] = drop_fail_mask
+        info['runaway_fail'] = runaway_mask # 可以加个标记看看它是不是想逃跑
 
         self.i_step += 1
         done = is_success | fail_mask | (self.i_step >= self.step_max - 1)
@@ -244,7 +294,8 @@ class Env1Warp(PiBotEnv):
 
         return next_obs, reward, done, info
 
-    def get_observation(self):
+    def _get_single_frame(self):
+        """计算当前物理步的单帧 18 维特征"""
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
@@ -258,14 +309,21 @@ class Env1Warp(PiBotEnv):
         current_vel = self.eef_dn_controller.x_c_dot
         f_ext_clean = self.xwrench_clean
 
-        obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
-        return obs
+        single_obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
+        return single_obs
 
+    def get_observation(self):
+        """返回展平的历史堆叠特征 [num_envs, 90] 喂给神经网络"""
+        return self.obs_history.view(self.num_envs, -1)
+    
     def get_reward(self):
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
         pos_err = torch.norm(g_pose[:, 0:3] - i_pose[:, 0:3], dim=-1)
+        err_x = torch.abs(g_pose[:, 0] - i_pose[:, 0]) # 槽的贯通方向（前后）
+        err_y = torch.abs(g_pose[:, 1] - i_pose[:, 1]) # 虎钳的夹紧方向（左右）
+        err_z = torch.abs(g_pose[:, 2] - i_pose[:, 2]) # 插入深度方向（上下）
 
         q_g = g_pose[:, 3:7]
         q_i = i_pose[:, 3:7]
@@ -274,30 +332,30 @@ class Env1Warp(PiBotEnv):
 
         # 【修改 4】获取直接触力，此处假设你的 self.vise_touch 在 warp 版本中是一个返回 [num_envs] 的 Tensor 属性
         force_norm = torch.abs(self.vise_touch)
+        force_eef_norm = torch.norm(self.xwrench_clean, dim=-1)
 
-        r_pos_progress = 100.0 * (self.prev_pos_err - pos_err)
-        r_ori_progress = 10.0 * (self.prev_ori_err - ori_err)
-        r_step = self.r_step_tensor
+        r_pos_progress = 200.0 * (self.prev_pos_err - pos_err)
+        r_ori_progress = 30.0 * (self.prev_ori_err - ori_err)
 
         # 【修改 5】惩罚阈值放宽到 25.0
-        safe_force_threshold = 25.0
-        r_force_penalty = -0.05 * torch.clamp(force_norm - safe_force_threshold, min=0.0)
-
-        # 【修改 6】加入 Maintain Force Reward (堵住刷分漏洞)
-        is_close = pos_err < 0.02
-        r_maintain_force = torch.where(
-            is_close & (force_norm >= 3.0) & (force_norm <= 15.0),
-            # 从 1.0 爆降到 0.05。即使加上它，总步奖励 (-0.1+0.05=-0.05) 依然是负的
-            # 这样智能体就不会为了刷分而故意不插进去了
-            torch.tensor(0.05, dtype=torch.float32, device=device),
-            torch.tensor(0.0, dtype=torch.float32, device=device)
-        )
+        safe_force_threshold = 20.0
+        r_force_penalty = -0.1 * torch.clamp(force_eef_norm - safe_force_threshold, min=0.0)
 
         # 【修改 7】成功条件与终极大奖
-        force_min_req = 5.0
-        force_max_req = 20.0
-        is_success = (pos_err < 0.005) & (ori_err < 0.15) & (force_norm >= force_min_req) & (
-                    force_norm <= force_max_req)
+        is_deep_enough = err_z < 0.002 
+
+        # 2. 夹紧方向必须对中 (Y轴)
+        is_y_aligned = err_y < 0.005
+
+        # 3. 贯通方向放宽 (X轴)
+        # 允许它在槽里前后有 4 厘米的偏差
+        is_x_in_slot = err_x < 0.005
+
+        # 4. 姿态不能太歪 (防止斜卡在孔口)
+        is_ori_correct = ori_err < 0.15
+
+        # 【终极判定】：只看空间包围盒，彻底删掉 force_norm >= force_min_req！
+        is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
 
         # 提升成功大奖到 300.0，让它成为绝对的全局最优解
         r_success = is_success.float() * 300.0
@@ -306,7 +364,7 @@ class Env1Warp(PiBotEnv):
         self.prev_ori_err = ori_err.clone()
 
         # 合并所有奖励
-        reward = r_step + r_pos_progress + r_ori_progress + r_force_penalty + r_maintain_force + r_success
+        reward = r_pos_progress + r_ori_progress + r_force_penalty + r_success
 
         info = {
             'is_success': is_success,
@@ -314,11 +372,11 @@ class Env1Warp(PiBotEnv):
             'ori_err': ori_err,
             'force_norm': force_norm,
             # 将 r_maintain_force 也加入记录
-            'r_components': (r_step, r_pos_progress, r_ori_progress, r_force_penalty, r_maintain_force)
+            'r_components': (self.r_step_tensor, r_pos_progress, r_ori_progress, r_force_penalty)
         }
 
         return reward, is_success, info
-
+    
     @property
     def xwrench_clean(self):
         return - (self.xwrench_eef_left - self.wrench_bias)

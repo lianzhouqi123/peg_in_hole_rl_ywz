@@ -8,7 +8,7 @@ class CartesianAdmittanceController:
 
     # ... (这部分保持你原来的代码完全不变) ...
     def __init__(self,
-                 md=np.diag([3.0, 3.0, 3.0, 2.0, 2.0, 2.0]),
+                 md=np.diag([10.0, 10.0, 10.0, 2.0, 2.0, 2.0]),
                  dd=np.diag([300.0, 300.0, 300.0, 250.0, 250.0, 250.0]),
                  kd=np.diag([200.0, 200.0, 200.0, 200.0, 200.0, 200.0]),
                  dt=0.01):
@@ -91,9 +91,9 @@ class Env1(PiBotEnv):
             axis = vec / sin_half
         return axis * angle
 
-    def reset(self, if_reset_data=False, if_vise_rdm=False):
+    def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False):
         # 1. 先调用基类的 reset，完成底层物理恢复
-        super().reset(if_reset_data=if_reset_data, if_vise_rdm=if_vise_rdm)
+        super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm)
 
         current_pose = self.xpose[0]
         pos = current_pose[0:3]
@@ -156,7 +156,7 @@ class Env1(PiBotEnv):
 
         m_diag = np.diag(self.eef_dn_controller.Md)
         k_safe = np.maximum(k, 1e-3)
-        d_diag = 3.5 * np.sqrt(m_diag * k_safe)
+        d_diag = 5 * np.sqrt(m_diag * k_safe)
 
         if if_change_k:
             self.eef_dn_controller.Kd = np.diag(k_safe)
@@ -218,8 +218,10 @@ class Env1(PiBotEnv):
                 'force_norm': force_norm,
                 'r_components': (-100.0, 0.0, 0.0, 0.0),
                 'ik_fail': True,
-                'drop_fail': False
+                'drop_fail': False,
             }
+        info['xwrench'] = self.xwrench_eef_left
+        info['k'] = k
 
         next_obs = self.get_observation()
         self.i_step += 1
@@ -275,6 +277,8 @@ class Env1(PiBotEnv):
         insert_pose = self.insert_pose
 
         pos_err = np.linalg.norm(grasp_pose[0:3] - insert_pose[0:3])
+        xy_err = np.linalg.norm(grasp_pose[0:2] - insert_pose[0:2])
+        z_err = np.linalg.norm(grasp_pose[2:3] - insert_pose[2:3])
 
         q_g = np.array([grasp_pose[3], grasp_pose[4], grasp_pose[5], grasp_pose[6]])
         q_i = np.array([insert_pose[3], insert_pose[4], insert_pose[5], insert_pose[6]])
@@ -287,9 +291,9 @@ class Env1(PiBotEnv):
         wrist_force = float(np.linalg.norm(self.xwrench_clean[0:3]))
         surface_force = float(np.abs(self.vise_touch))
 
-        r_pos_progress = 100.0 * (self.prev_pos_err - pos_err)
-        r_ori_progress = 10.0 * (self.prev_ori_err - ori_err)
-        r_step = -0.1
+        r_pos_progress = 300.0 * (self.prev_pos_err - pos_err)
+        r_ori_progress = 30.0 * (self.prev_ori_err - ori_err)
+        r_step = -0.0
 
         safe_force_threshold = 25.0
         r_force_penalty = 0.0
@@ -301,15 +305,15 @@ class Env1(PiBotEnv):
         # ==========================================
         r_search_bonus = 0.0
         if surface_force > 1.0 and pos_err > 0.01 and wrist_force < 15.0:
-            r_search_bonus = 0.15
+            r_search_bonus = 0.
 
         # ==========================================
         # 【对齐 Warp】：终极大奖
         # ==========================================
         is_success = False
         r_success = 0.0
-        if pos_err < 0.005 and ori_err < 0.15:
-            if 1.0 <= wrist_force <= 20.0:
+        if xy_err < 0.01 and z_err < 0.002 and ori_err < 0.15:
+            if 1.0 <= wrist_force:
                 is_success = True
                 r_success = 300.0
 

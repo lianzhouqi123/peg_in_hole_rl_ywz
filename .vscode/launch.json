@@ -1,0 +1,44 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Python: Train_env1_warp",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/train/Train_env1_warp.py",
+      "cwd": "${workspaceFolder}/train",
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+      },
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "Python: Train_env1_warp2",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/train/Train_env1_warp2.py",
+      "cwd": "${workspaceFolder}/train",
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+      },
+      "console": "integratedTerminal",
+      "justMyCode": false
+    },
+    {
+      "name": "Python: Train_env1",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/train/Train_env1.py",
+      "cwd": "${workspaceFolder}/train",
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+      },
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+  ]
+}

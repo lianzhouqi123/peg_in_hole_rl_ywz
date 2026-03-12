@@ -56,6 +56,10 @@ class PiBot_left_warp:
         self.joint_vise_back_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_JOINT, joint_name_vise_back)
         self.joint_vise_back_qpos_adrs = self.mj_model.jnt_qposadr[self.joint_vise_back_ids]
         self.joint_vise_back_qpos_adrs = torch.tensor(self.joint_vise_back_qpos_adrs, dtype=torch.long, device=device)
+        joint_vise_base = ["vise_x_joint", "vise_y_joint"]
+        self.joint_vise_base_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_JOINT, joint_vise_base)
+        self.joint_vise_base_qpos_adrs = self.mj_model.jnt_qposadr[self.joint_vise_base_ids]
+        self.joint_vise_base_qpos_adrs = torch.tensor(self.joint_vise_base_qpos_adrs, dtype=torch.long, device=device)
 
         # 获取起始 ID
         start_id = self._find_element_ids(mujoco.mjtObj.mjOBJ_JOINT, ["stock"])[0]
@@ -126,6 +130,11 @@ class PiBot_left_warp:
         self.vise_touch_sensor_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SENSOR, vise_touch_names)
         self.vise_touch_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.vise_touch_sensor_ids]
         self.vise_touch_sensor_adrs = torch.tensor(self.vise_touch_sensor_adrs, dtype=torch.long, device=device)
+
+        vise_surface_touch_names = ["vise_surface_front_touch", "vise_surface_back_touch"]
+        self.vise_surface_touch_sensor_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SENSOR, vise_surface_touch_names)
+        self.vise_surface_touch_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.vise_surface_touch_sensor_ids]
+        self.vise_surface_touch_sensor_adrs = torch.tensor(self.vise_surface_touch_sensor_adrs, dtype=torch.long, device=device)
 
         # ===== 执行器（actuator）ID 查找 =====
         # 查找所有执行器（无需指定名称，直接获取全部ID）
