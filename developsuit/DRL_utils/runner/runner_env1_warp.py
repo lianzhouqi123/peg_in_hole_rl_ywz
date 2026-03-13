@@ -141,16 +141,17 @@ def run_ppo_training(env, ppo, buffer, config):
         log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
                               reward_list, counts_cpu, avg_pos_err)
 
-        total_resets = np.sum(counts_cpu)
-        if total_resets > 0:
-            current_success_rate = counts_cpu[0] / total_resets
-            
-            # 如果当前成功率大于等于历史最佳，且大于 90% (避免早期乱存)
-            if current_success_rate >= best_success_rate and current_success_rate > 0.90:
-                best_success_rate = current_success_rate
-                # 直接保存为 best 模型，覆盖上一个
-                ppo.save_net(save_dir, name="_best")
-                print(f"🌟 发现新高成功率: {current_success_rate*100:.1f}%，已保存至 actor_best.pth")
+        if episode > max_episodes / 3:
+            total_resets = np.sum(counts_cpu)
+            if total_resets > 0:
+                current_success_rate = counts_cpu[0] / total_resets
+                
+                # 如果当前成功率大于等于历史最佳，且大于 90% (避免早期乱存)
+                if current_success_rate >= best_success_rate and current_success_rate > 0.90:
+                    best_success_rate = current_success_rate
+                    # 直接保存为 best 模型，覆盖上一个
+                    ppo.save_net(save_dir, name="_best")
+                    print(f"🌟 发现新高成功率: {current_success_rate*100:.1f}%，已保存至 actor_best.pth")
 
         if episode % save_freq == 0:
             ppo.save_net(save_dir, name=f"_{episode}")
