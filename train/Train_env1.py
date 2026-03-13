@@ -29,7 +29,7 @@ run_mode = "test"
 
 # 路径设置
 save_file = RESULT_ROOT / "1" / "102"
-load_file_test = RESULT_ROOT / "warp_train_1" / "105"
+load_file_test = RESULT_ROOT / "warp_train_1" / "108"
 # load_file_test = RESULT_ROOT / "warp_train_1" / "201"
 load_epi_test = None
 # load_epi_test = 400
@@ -76,7 +76,7 @@ config = {
     'env_load_path': env_load_path,
 
     'if_vise_open_rdm': False,
-    'if_vise_base_rdm': True,
+    'if_vise_base_rdm': False,
 }
 def main():
     # ================= 2. 实例化对象 =================

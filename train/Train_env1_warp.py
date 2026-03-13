@@ -4,6 +4,7 @@ import time
 import csv
 import torch
 import inspect
+import numpy as np
 from pathlib import Path
 from datetime import datetime
 
@@ -39,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "108"
+save_file = RESULT_ROOT / "warp_train_1" / "109"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 
@@ -63,6 +64,7 @@ config = {
     # 【核心调优】：单轮步数缩短为 128 或 256。
     # 这样网络每经过 128 步物理仿真就能学到一次经验，而不是憋 500 步。
     'num_steps': 64,
+    'step_max': 500,
 
     # Buffer 总数据量现在是 256 * 128 = 32768
     'ppo_epoch': 3,
@@ -83,7 +85,7 @@ config = {
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': False,
-
+    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]])
 }
 
 
@@ -92,7 +94,7 @@ def main():
 
     # ================= 2. 实例化对象 =================
     print(f"正在初始化 Warp 环境，并行数量: {config.get('num_envs')}...")
-    env = Env(num_envs=config.get('num_envs'), show_mode=show_mode)
+    env = Env(num_envs=config.get('num_envs'), show_mode=show_mode, config=config)
 
     config['obs_dim'] = env.obs_dim
     config['action_dim'] = env.action_dim

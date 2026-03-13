@@ -42,15 +42,16 @@ class CartesianAdmittanceControllerWarp:
 
 
 class Env2Warp(PiBotEnv):
-    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, step_max=500):
+    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, config={}):
         # 初始化基类 Warp 环境
-        super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control)
+        self.config = config
+        super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control, config=self.config)
 
         self.eef_dn_controller = CartesianAdmittanceControllerWarp(num_envs=num_envs, dt=timestep_control)
 
         # 【修改 1】低通滤波系数降低，对齐 env1.py
         self.alpha = 0.1
-        self.step_max = step_max
+        self.step_max = self.config.get('step_max', 500)
 
         # 将所有状态扩充为 Batch Tensor
         self.xd = torch.zeros((num_envs, 6), device=device)
@@ -75,9 +76,16 @@ class Env2Warp(PiBotEnv):
         self.de_tensor = torch.full((self.num_envs,), self.de, dtype=torch.float32, device=device)
         self.fd_tensor = torch.full((self.num_envs,), self.fd_grp, dtype=torch.float32, device=device)
 
-        # RL 维度
-        self.obs_dim = 18
+        # ==========================================
+        # 【修改】RL 维度与历史堆叠 (Frame Stacking)
+        # ==========================================
+        self.history_len = 5 # 记录过去 5 步的数据
+        self.single_obs_dim = 18 # 单帧数据的维度
+        self.obs_dim = self.single_obs_dim * self.history_len # 总观测维度变为 90
         self.action_dim = 12
+
+        # 预分配历史记录 Buffer [num_envs, 5, 18]
+        self.obs_history = torch.zeros((self.num_envs, self.history_len, self.single_obs_dim), dtype=torch.float32, device=device)
 
         # 保持与 Numpy 一致的数据范围，由神经网络层面上转换
         action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
@@ -147,7 +155,17 @@ class Env2Warp(PiBotEnv):
 
         self.prev_pos_err = torch.where(env_mask, new_prev_pos_err, self.prev_pos_err)
         self.prev_ori_err = torch.where(env_mask, new_prev_ori_err, self.prev_ori_err)
-        
+
+        # ==========================================
+        # 4. 历史观测堆叠：重置时填满历史 Buffer
+        # ==========================================
+        initial_frame = self._get_single_frame()
+        # 扩展 mask 以匹配 3D 的 obs_history: [num_envs, 1, 1]
+        mask_3d = env_mask.view(-1, 1, 1) 
+        # 把初始帧复制 5 份填满整个历史窗口
+        initial_frame_expanded = initial_frame.unsqueeze(1).expand(-1, self.history_len, -1)
+        self.obs_history = torch.where(mask_3d, initial_frame_expanded, self.obs_history)
+
         # 步数计数器重置
         self.i_step = torch.where(env_mask, 0, self.i_step)
 
@@ -234,7 +252,18 @@ class Env2Warp(PiBotEnv):
         # ==========================================
         drop_fail_mask = (torch.mean(self.left_touch_force, dim=-1) < self.touch_threshold)
 
+        # ==========================================
+        # 历史观测堆叠：推入最新帧并剔除最老帧
+        # ==========================================
+        current_frame = self._get_single_frame()
+        # 所有旧数据向左移一位 (t-4 <- t-3, t-3 <- t-2 ...)
+        self.obs_history[:, :-1] = self.obs_history[:, 1:].clone()
+        # 最新的一帧放到最右侧
+        self.obs_history[:, -1] = current_frame
+
+        # 直接获取展平后的 90 维历史向量
         next_obs = self.get_observation()
+        
         reward, is_success, info = self.get_reward()
 
         # 提取当前的 pos_err 用于逃跑判定
@@ -266,7 +295,8 @@ class Env2Warp(PiBotEnv):
 
         return next_obs, reward, done, info
 
-    def get_observation(self):
+    def _get_single_frame(self):
+        """计算当前物理步的单帧 18 维特征"""
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
@@ -280,8 +310,12 @@ class Env2Warp(PiBotEnv):
         current_vel = self.eef_dn_controller.x_c_dot
         f_ext_clean = self.xwrench_clean
 
-        obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
-        return obs
+        single_obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
+        return single_obs
+
+    def get_observation(self):
+        """返回展平的历史堆叠特征 [num_envs, 90] 喂给神经网络"""
+        return self.obs_history.view(self.num_envs, -1)
     
     def get_reward(self):
         g_pose = self.grasp_pose
@@ -327,6 +361,7 @@ class Env2Warp(PiBotEnv):
 
         # 【终极判定】：只看空间包围盒，彻底删掉 force_norm >= force_min_req！
         is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
+        
         r_success = is_success.float() * 400.0
 
         self.prev_pos_err = pos_err.clone()
