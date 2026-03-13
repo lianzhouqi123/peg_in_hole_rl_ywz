@@ -42,15 +42,16 @@ class CartesianAdmittanceControllerWarp:
 
 
 class Env1Warp(PiBotEnv):
-    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, step_max=500):
+    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, config={}):
         # 初始化基类 Warp 环境
-        super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control)
+        self.config = config
+        super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control, config=self.config)
 
         self.eef_dn_controller = CartesianAdmittanceControllerWarp(num_envs=num_envs, dt=timestep_control)
 
         # 【修改 1】低通滤波系数降低，对齐 env1.py
         self.alpha = 0.1
-        self.step_max = step_max
+        self.step_max = self.config.get('step_max', 500)
 
         # 将所有状态扩充为 Batch Tensor
         self.xd = torch.zeros((num_envs, 6), device=device)
@@ -321,9 +322,6 @@ class Env1Warp(PiBotEnv):
         i_pose = self.insert_pose
 
         pos_err = torch.norm(g_pose[:, 0:3] - i_pose[:, 0:3], dim=-1)
-        err_x = torch.abs(g_pose[:, 0] - i_pose[:, 0]) # 槽的贯通方向（前后）
-        err_y = torch.abs(g_pose[:, 1] - i_pose[:, 1]) # 虎钳的夹紧方向（左右）
-        err_z = torch.abs(g_pose[:, 2] - i_pose[:, 2]) # 插入深度方向（上下）
 
         q_g = g_pose[:, 3:7]
         q_i = i_pose[:, 3:7]
@@ -341,23 +339,29 @@ class Env1Warp(PiBotEnv):
         safe_force_threshold = 20.0
         r_force_penalty = -0.1 * torch.clamp(force_eef_norm - safe_force_threshold, min=0.0)
 
-        # 【修改 7】成功条件与终极大奖
+        # 假设 insert_pose 是孔底的中心坐标
+        err_x = torch.abs(g_pose[:, 0] - i_pose[:, 0]) # 槽的贯通方向（前后）
+        err_y = torch.abs(g_pose[:, 1] - i_pose[:, 1]) # 虎钳的夹紧方向（左右）
+        err_z = torch.abs(g_pose[:, 2] - i_pose[:, 2]) # 插入深度方向（上下）
+
+        # 1. 深度必须达标 (Z轴)
+        # 如果孔深 3cm，在桌面上压着时 err_z 大约是 0.03m。
+        # 只有真正插到底部附近，err_z 才会小于 0.005m，这完美杜绝了“孔外假装成功”。
         is_deep_enough = err_z < 0.002 
 
         # 2. 夹紧方向必须对中 (Y轴)
-        is_y_aligned = err_y < 0.005
+        is_y_aligned = err_y < 0.003 
 
         # 3. 贯通方向放宽 (X轴)
         # 允许它在槽里前后有 4 厘米的偏差
-        is_x_in_slot = err_x < 0.005
+        is_x_in_slot = err_x < 0.003 
 
         # 4. 姿态不能太歪 (防止斜卡在孔口)
         is_ori_correct = ori_err < 0.15
 
         # 【终极判定】：只看空间包围盒，彻底删掉 force_norm >= force_min_req！
         is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
-
-        # 提升成功大奖到 300.0，让它成为绝对的全局最优解
+        
         r_success = is_success.float() * 300.0
 
         self.prev_pos_err = pos_err.clone()

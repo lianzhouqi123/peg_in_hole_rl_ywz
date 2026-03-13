@@ -1,5 +1,6 @@
 from developsuit.envs.pibot_base_env.pibotenv_left import PiBotEnv
 from developsuit.utils.transform_utils import quat2axisangle, axisangle2quat, quat2mat, mat2eul
+from collections import deque
 import numpy as np
 
 
@@ -64,8 +65,11 @@ class Env1(PiBotEnv):
         self.fd_grp = 45
         self.touch_threshold = 5.0
 
-        self.obs_dim = 18
+        self.history_len = 5
+        self.single_obs_dim = 18
+        self.obs_dim = self.single_obs_dim * self.history_len
         self.action_dim = 12
+        self.obs_history = deque(maxlen=self.history_len)
 
         action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
         action_max = np.array([0.05] * 6 + [500.0] * 6, dtype=np.float32)
@@ -133,6 +137,11 @@ class Env1(PiBotEnv):
         q_i = self.insert_pose[3:7]
         cos_half_theta = np.abs(np.dot(q_g, q_i))
         self.prev_ori_err = 2.0 * np.arccos(np.clip(cos_half_theta, -1.0, 1.0))
+
+        initial_frame = self._get_single_frame()
+        self.obs_history.clear()
+        for _ in range(self.history_len):
+            self.obs_history.append(initial_frame.copy())
 
         self.i_step = 0
 
@@ -223,6 +232,8 @@ class Env1(PiBotEnv):
         info['xwrench'] = self.xwrench_eef_left
         info['k'] = k
 
+        self.obs_history.append(self._get_single_frame())
+
         next_obs = self.get_observation()
         self.i_step += 1
         done = is_success or (self.i_step >= self.step_max - 1) or (not if_available) or info.get('drop_fail', False)
@@ -245,8 +256,7 @@ class Env1(PiBotEnv):
 
         return ddxd
 
-    def get_observation(self):
-        # ... (保持不变，计算 pos_err, euler_err, current_vel) ...
+    def _get_single_frame(self):
         grasp_pose = self.grasp_pose
         insert_pose = self.insert_pose
 
@@ -258,19 +268,22 @@ class Env1(PiBotEnv):
         euler_err, _ = mat2eul(rot_err)
 
         current_vel = self.eef_dn_controller.x_c_dot
+        f_ext_clean = self.xwrench_clean
 
-        if not hasattr(self, 'wrench_bias'):
-            self.wrench_bias = np.zeros(6)
-        f_ext_clean = - (self.xwrench_eef_left - self.wrench_bias)
-
-        obs = np.concatenate([
+        return np.concatenate([
             pos_err,
             euler_err,
             current_vel,
             f_ext_clean
-        ])
+        ]).astype(np.float32, copy=False)
 
-        return obs
+    def get_observation(self):
+        if len(self.obs_history) == 0:
+            current_frame = self._get_single_frame()
+            for _ in range(self.history_len):
+                self.obs_history.append(current_frame.copy())
+
+        return np.concatenate(list(self.obs_history), axis=0)
 
     def get_reward(self):
         grasp_pose = self.grasp_pose

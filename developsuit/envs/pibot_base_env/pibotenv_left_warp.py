@@ -104,13 +104,14 @@ class Zk_Warp_Controller:
 
 
 class PiBotEnv:
-    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01):
+    def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, config={}):
         self.num_envs = num_envs
         self.show_mode = show_mode
         # g = np.array([0., 0., 0.])
         g = np.array([0., 0., -9.8])
         self._timestep = 0.002
         self.timestep_control = timestep_control
+        self.config = config
 
         # 创建机器人
         self.arm = PiBot_left_warp()
@@ -199,7 +200,8 @@ class PiBotEnv:
         self.vise_open_dis = torch.empty(self.num_envs, dtype=torch.float32, device=device)
         self.rand_base = torch.zeros((self.num_envs, 2), dtype=torch.float32, device=device)
         self.vise_base_pos = torch.zeros((self.num_envs, 2), dtype=torch.float32, device=device)
-        self.vise_base_pos_range = torch.tensor([[-0.01, 0.01], [-0.01, 0.01]], dtype=torch.float32, device=device)
+        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
+        self.vise_base_pos_range = torch.tensor(self.vise_base_pos_range, dtype=torch.float32, device=device)
 
     def render(self):
         if self.show_mode == "show":
