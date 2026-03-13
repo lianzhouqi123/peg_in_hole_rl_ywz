@@ -63,7 +63,7 @@ config = {
     # 【核心调优】：单轮步数缩短为 128 或 256。
     # 这样网络每经过 128 步物理仿真就能学到一次经验，而不是憋 500 步。
     'num_steps': 64,
-    'step_max': 50,
+    'step_max': 500,
 
     # Buffer 总数据量现在是 256 * 128 = 32768
     'ppo_epoch': 3,
@@ -77,8 +77,8 @@ config = {
     'min_lr': 0.0,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 2500,
-    'save_freq': 1000,
+    'max_episodes': 3000,
+    'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
 

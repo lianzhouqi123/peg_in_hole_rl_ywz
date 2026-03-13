@@ -39,7 +39,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "105"
+save_file = RESULT_ROOT / "warp_train_1" / "107"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 
@@ -76,8 +76,8 @@ config = {
     'min_lr': 0.0,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 1500,
-    'save_freq': 300,
+    'max_episodes': 2000,
+    'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
 

@@ -1,0 +1,128 @@
+Index: train/Train_env3_warp.py
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+>import os\nimport sys\nimport time\nimport csv\nimport torch\nimport inspect\nfrom pathlib import Path\nfrom datetime import datetime\n\nPROJECT_ROOT = Path(__file__).resolve().parents[1]\nif str(PROJECT_ROOT) not in sys.path:\n    sys.path.insert(0, str(PROJECT_ROOT))\n\nRESULT_ROOT = PROJECT_ROOT / \"result\"\nLOG_ROOT = PROJECT_ROOT / \"log\"\n\ntorch.set_float32_matmul_precision('high')\n\ncuda_stub_paths = [\n    \"/usr/local/cuda/lib64/stubs\",\n    \"/usr/lib/x86_64-linux-gnu/stubs\",\n    \"/usr/lib/x86_64-linux-gnu\"\n]\ncurrent_lib_path = os.environ.get(\"LIBRARY_PATH\", \"\")\nos.environ[\"LIBRARY_PATH\"] = \":\".join(cuda_stub_paths) + \":\" + current_lib_path\n\n# ==========================================\n# 导入全新的全并行 GPU/Warp 模块\n# ==========================================\nfrom developsuit.envs.pibot_rl.env3_warp import Env3Warp as Env\nfrom developsuit.DRL_utils.NN.nn1 import ActorNetwork, PPOValueNetwork\nfrom developsuit.DRL_utils.PPO.Policy import PPO\nfrom developsuit.DRL_utils.Buffer.buffer2 import PPOBufferWarp\nfrom developsuit.DRL_utils.runner.runner_env1_warp import run_ppo_training\nfrom testfile.plot_reward import plot_reward\n\n\nrun_mode = \"train\"\n# run_mode = \"test\"\n\n# 路径设置 (建议新建一个专门存 warp 结果的文件夹)\nsave_file = RESULT_ROOT / \"warp_train_1\" / \"105\"\nload_file_test = RESULT_ROOT / \"warp_train_1\" / \"101\"\nenv_load_path = RESULT_ROOT / \"demo_grasp_stock_left\" / \"state_pre_put_5cm.npz\"\n\nshow_mode = \"no_show\"  # 强烈建议并行训练时关闭渲染以获取极限速度\n\nlog_file_all = LOG_ROOT / \"warp_train\"\n\ndevice = torch.device(\"cuda\" if torch.cuda.is_available() else \"cpu\")\n\n# ================= 1. 统一超参数配置 =================\n# 【核心修改 1】：设置并行环境数量 (根据你的显存大小调整，通常 24G 显存可以开到 128~256 甚至更多)\nconfig = {\n    # 【激进提升】：显存够的话，拉满到 256 或 512。越多越稳定！\n    'num_envs': 2048,\n\n    'obs_dim': None,\n    'action_dim': None,\n    'action_max': None,\n    'hidden_dim': 256,\n\n    # 【核心调优】：单轮步数缩短为 128 或 256。\n    # 这样网络每经过 128 步物理仿真就能学到一次经验，而不是憋 500 步。\n    'num_steps': 64,\n\n    # Buffer 总数据量现在是 256 * 128 = 32768\n    'ppo_epoch': 3,\n    'mini_batch_size': 16384,  # 每批处理 2048 条数据，共更新 16*5=80 次\n\n    # 学习率保持平稳\n    'actor_lr': 1e-4,\n    'critic_lr': 3e-4,\n    'gamma': 0.99,\n    'gae_lambda': 0.95,\n    'min_lr': 0.0,\n\n    # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长\n    'max_episodes': 1500,\n    'save_freq': 300,\n    'save_dir': save_file,\n    'env_load_path': env_load_path,\n\n    'if_vise_open_rdm': False,\n    'if_vise_base_rdm': False,\n\n}\n\n\ndef main():\n    save_file.mkdir(parents=True, exist_ok=True)\n\n    # ================= 2. 实例化对象 =================\n    print(f\"正在初始化 Warp 环境，并行数量: {config.get('num_envs')}...\")\n    env = Env(num_envs=config.get('num_envs'), show_mode=show_mode)\n\n    config['obs_dim'] = env.obs_dim\n    config['action_dim'] = env.action_dim\n    config['action_range'] = env.action_range\n\n    action_min, action_max = env.action_range\n    action_scale = (action_max - action_min) / 2.0\n    action_bias = (action_max + action_min) / 2.0\n\n    print(f\"动作放缩 Scale: {action_scale[0]} ...\")\n    print(f\"动作偏置 Bias: {action_bias[0]} ...\")\n\n    # 1. 实例化网络\n    actor = ActorNetwork(state_dim=config['obs_dim'], action_dim=config['action_dim'], hidden_dim=config['hidden_dim'],\n                         action_scale=action_scale, action_bias=action_bias)\n    critic = PPOValueNetwork(state_dim=config['obs_dim'], hidden_dim=config['hidden_dim'])\n\n    # ==========================================\n    # 【终极算力释放】：使用 torch.compile 编译网络\n    # mode=\"reduce-overhead\" 专门用于减少小模型的 Python 发射开销\n    # ==========================================\n    print(\"正在使用 Triton 编译器融合神经网络算子，请稍候...\")\n    actor = torch.compile(actor)\n    critic = torch.compile(critic)\n\n    # 2. 实例化算法 (保持不变，把编译后的网络传进去)\n    policy = PPO(\n        actor=actor,\n        critic=critic,\n        actor_lr=config['actor_lr'],\n        critic_lr=config['critic_lr'],\n        ppo_epoch=config['ppo_epoch'],\n        mini_batch_size=config['mini_batch_size'],\n        device=device\n    )\n\n    # 【核心对接】：实例化全新的 3D 张量并行 Buffer\n    buffer = PPOBufferWarp(\n        num_steps=config['num_steps'],\n        num_envs=config['num_envs'],\n        obs_dim=config['obs_dim'],\n        critic_obs_dim=config['obs_dim'],\n        action_dim=config['action_dim']\n    )\n\n    # ================= 3. 执行模式 =================\n    if run_mode == \"train\":\n        print(f\"========== 开始 Warp 训练模式 (设备: {device}) ==========\")\n\n        # 调用基于全张量的 Runner\n        reward_list, train_info = run_ppo_training(env=env, ppo=policy, buffer=buffer, config=config)\n\n        ###########################################################\n        # 存模型\n        policy.save_net(save_file)\n        print(f\"训练完成，最终模型已保存至: {save_file}\")\n        with open(save_file / \"reward.csv\", 'w', newline='') as f:\n            writer = csv.writer(f)\n            writer.writerow(reward_list)\n\n        ##########################################################\n        # 画图\n        fig_all = []\n        fig_name_all = []\n\n        try:\n            fig = plot_reward(save_file, if_save=False, show_mode=\"no_show\")\n            fig_all.append(fig)\n            fig_name_all.append(\"rewards\")\n        except Exception as e:\n            print(f\"画图失败，可能是没有安装 matplotlib 或后端不支持: {e}\")\n\n        ##########################################################\n        # 生成日志\n        file_info = {\n            \"demo_file_path\": __file__,\n            \"train_env_file_path\": inspect.getfile(Env),\n            \"network_file_path\": inspect.getfile(ActorNetwork),\n            \"policy_file_path\": inspect.getfile(PPO),\n            \"Buffer_file_path\": inspect.getfile(PPOBufferWarp),\n            \"runner_file_path\": inspect.getfile(run_ppo_training),\n            \"save_file_path\": save_file,\n        }\n\n        log_train(file_info, train_info, fig_all, fig_name_all)\n\n\ndef log_train(file_info, train_info, fig_all, fig_name_all):\n    text = \"\"\n    text += train_info\n    text += \"\\n#########################################################################\\n\\n\"\n    text += \"训练使用的文件（内容可能在后续训练中修改，文件名仅供参考）\\n\\n\"\n\n    for key in file_info:\n        text += key + \" : \" + str(file_info[key]) + \"\\n\"\n    text += \"\\n#########################################################################\\n\\n\"\n    text += \"训练使用的超参数\\n\\n\"\n\n    for key in config:\n        text += key + \" : \" + str(config[key]) + \"\\n\"\n    text += \"\\n#########################################################################\\n\\n\"\n\n    env_src_path = Path(file_info[\"train_env_file_path\"])\n    if env_src_path.exists():\n        text += f\"环境源码：{env_src_path}\\n\\n\"\n        text += env_src_path.read_text(encoding=\"utf-8\")\n        text += \"\\n\\n#########################################################################\\n\\n\"\n\n    log_time = datetime.now()\n    formatted_log_time = log_time.strftime(\"%Y-%m-%d %H-%M-%S\")\n    demo_file_name = os.path.basename(file_info[\"demo_file_path\"])[:-3]\n    log_file_name = demo_file_name + \"【\" + formatted_log_time + \"】\"\n\n    log_file_dic_path = log_file_all / log_file_name\n    log_file_dic_path.mkdir(parents=True, exist_ok=True)\n\n    log_file_path = log_file_dic_path / f\"{log_file_name}.txt\"\n\n    with open(log_file_path, 'w', encoding='utf-8') as file:\n        file.write(text)\n\n    for ii in range(len(fig_all)):\n        fig = fig_all[ii]\n        fig_name = fig_name_all[ii]\n        fig_path = log_file_dic_path / f\"{fig_name}.png\"\n        fig.savefig(fig_path)\n\n\nif __name__ == '__main__':\n    main()\n
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/train/Train_env3_warp.py b/train/Train_env3_warp.py
+--- a/train/Train_env3_warp.py	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ b/train/Train_env3_warp.py	(date 1773323432276)
+@@ -39,7 +39,7 @@
+ # run_mode = "test"
+ 
+ # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
+-save_file = RESULT_ROOT / "warp_train_1" / "105"
++save_file = RESULT_ROOT / "warp_train_1" / "107"
+ load_file_test = RESULT_ROOT / "warp_train_1" / "101"
+ env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
+ 
+Index: .idea/copilot.data.migration.edit.xml
+===================================================================
+diff --git a/.idea/copilot.data.migration.edit.xml b/.idea/copilot.data.migration.edit.xml
+deleted file mode 100644
+--- a/.idea/copilot.data.migration.edit.xml	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ /dev/null	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
+@@ -1,6 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<project version="4">
+-  <component name="EditMigrationStateService">
+-    <option name="migrationStatus" value="COMPLETED" />
+-  </component>
+-</project>
+\ No newline at end of file
+Index: .idea/copilot.data.migration.agent.xml
+===================================================================
+diff --git a/.idea/copilot.data.migration.agent.xml b/.idea/copilot.data.migration.agent.xml
+deleted file mode 100644
+--- a/.idea/copilot.data.migration.agent.xml	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ /dev/null	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
+@@ -1,6 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<project version="4">
+-  <component name="AgentMigrationStateService">
+-    <option name="migrationStatus" value="COMPLETED" />
+-  </component>
+-</project>
+\ No newline at end of file
+Index: .idea/copilot.data.migration.ask.xml
+===================================================================
+diff --git a/.idea/copilot.data.migration.ask.xml b/.idea/copilot.data.migration.ask.xml
+deleted file mode 100644
+--- a/.idea/copilot.data.migration.ask.xml	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ /dev/null	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
+@@ -1,6 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<project version="4">
+-  <component name="AskMigrationStateService">
+-    <option name="migrationStatus" value="COMPLETED" />
+-  </component>
+-</project>
+\ No newline at end of file
+Index: .idea/.gitignore
+===================================================================
+diff --git a/.idea/.gitignore b/.idea/.gitignore
+deleted file mode 100644
+--- a/.idea/.gitignore	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ /dev/null	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
+@@ -1,5 +0,0 @@
+-# 默认忽略的文件
+-/shelf/
+-/workspace.xml
+-# 基于编辑器的 HTTP 客户端请求
+-/httpRequests/
+Index: .idea/copilot.data.migration.ask2agent.xml
+===================================================================
+diff --git a/.idea/copilot.data.migration.ask2agent.xml b/.idea/copilot.data.migration.ask2agent.xml
+deleted file mode 100644
+--- a/.idea/copilot.data.migration.ask2agent.xml	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ /dev/null	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
+@@ -1,6 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<project version="4">
+-  <component name="Ask2AgentMigrationStateService">
+-    <option name="migrationStatus" value="COMPLETED" />
+-  </component>
+-</project>
+\ No newline at end of file
+Index: .idea/misc.xml
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+><?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project version=\"4\">\n  <component name=\"Black\">\n    <option name=\"sdkName\" value=\"Python 3.10\" />\n  </component>\n  <component name=\"ProjectRootManager\" version=\"2\" project-jdk-name=\"$USER_HOME$/anaconda3/envs/mujoco_warp_rl\" project-jdk-type=\"Python SDK\" />\n</project>
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/.idea/misc.xml b/.idea/misc.xml
+--- a/.idea/misc.xml	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ b/.idea/misc.xml	(date 1773323325769)
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <project version="4">
+   <component name="Black">
+-    <option name="sdkName" value="Python 3.10" />
++    <option name="sdkName" value="Python 3.11" />
+   </component>
+-  <component name="ProjectRootManager" version="2" project-jdk-name="$USER_HOME$/anaconda3/envs/mujoco_warp_rl" project-jdk-type="Python SDK" />
++  <component name="ProjectRootManager" version="2" project-jdk-name="$PROJECT_DIR$/../anaconda3/envs/mujoco_warp_rl" project-jdk-type="Python SDK" />
+ </project>
+\ No newline at end of file
+Index: .idea/peg_in_hole_rl_ywz.iml
+IDEA additional info:
+Subsystem: com.intellij.openapi.diff.impl.patch.BaseRevisionTextPatchEP
+<+><?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<module type=\"PYTHON_MODULE\" version=\"4\">\n  <component name=\"NewModuleRootManager\">\n    <content url=\"file://$MODULE_DIR$\" />\n    <orderEntry type=\"jdk\" jdkName=\"$USER_HOME$/anaconda3/envs/mujoco_warp_rl\" jdkType=\"Python SDK\" />\n    <orderEntry type=\"sourceFolder\" forTests=\"false\" />\n  </component>\n</module>
+Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
+<+>UTF-8
+===================================================================
+diff --git a/.idea/peg_in_hole_rl_ywz.iml b/.idea/peg_in_hole_rl_ywz.iml
+--- a/.idea/peg_in_hole_rl_ywz.iml	(revision fcb6a755eed275b1791d84ef43e6aac321e29a69)
++++ b/.idea/peg_in_hole_rl_ywz.iml	(date 1773323325789)
+@@ -5,4 +5,8 @@
+     <orderEntry type="jdk" jdkName="$USER_HOME$/anaconda3/envs/mujoco_warp_rl" jdkType="Python SDK" />
+     <orderEntry type="sourceFolder" forTests="false" />
+   </component>
++  <component name="PyDocumentationSettings">
++    <option name="format" value="PLAIN" />
++    <option name="myDocStringFormat" value="Plain" />
++  </component>
+ </module>
+\ No newline at end of file
