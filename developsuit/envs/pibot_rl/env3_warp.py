@@ -273,12 +273,19 @@ class Env3Warp(PiBotEnv):
         # 【致胜补丁 2】：逃跑处决机制
         # 如果跑出孔洞半径 5 厘米以外，直接判定死亡！
         # ==========================================
+        is_nan_mask = torch.isnan(current_pos_err)
+
         runaway_mask = current_pos_err > 0.15
         
-        fail_mask = ik_fail_mask | drop_fail_mask | runaway_mask
+        # 将 NaN 也纳入处决范围
+        fail_mask = ik_fail_mask | drop_fail_mask | runaway_mask | is_nan_mask
         
         # 应用严厉惩罚
         reward = torch.where(fail_mask, self.penalty_tensor, reward)
+        
+        # 【新增】：强制清洗 Reward，防止 BatchedRewardScaling 的均值和方差崩溃
+        reward = torch.nan_to_num(reward, nan=-50.0)
+
         is_success = is_success & (~fail_mask)
 
         info['ik_fail'] = ik_fail_mask
@@ -311,6 +318,9 @@ class Env3Warp(PiBotEnv):
         f_ext_clean = self.xwrench_clean
 
         single_obs = torch.cat([pos_err, euler_err, current_vel, f_ext_clean], dim=-1)
+
+        single_obs = torch.nan_to_num(single_obs, nan=0.0)
+        
         return single_obs
 
     def get_observation(self):
@@ -362,7 +372,7 @@ class Env3Warp(PiBotEnv):
         # 【终极判定】：只看空间包围盒，彻底删掉 force_norm >= force_min_req！
         is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
         
-        r_success = is_success.float() * 400.0
+        r_success = is_success.float() * 300.0
 
         self.prev_pos_err = pos_err.clone()
         self.prev_ori_err = ori_err.clone()

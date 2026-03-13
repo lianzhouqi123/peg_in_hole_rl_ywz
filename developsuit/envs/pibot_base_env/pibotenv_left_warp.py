@@ -93,6 +93,8 @@ class Zk_Warp_Controller:
         # 注意：jac_1d 不能为 0，实际中可能需要加一个 epsilon
         ddq_new = (V - djac_1d * grp_vel) / (jac_1d + 1e-6)
 
+        ddq_new = torch.clamp(ddq_new, -1e6, 1e6)
+
         # 一阶平滑
         ddq = self.ddq_smooth_alpha * ddq_new + (1 - self.ddq_smooth_alpha) * self.ddq_last
         self.ddq_last = ddq
