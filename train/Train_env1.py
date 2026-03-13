@@ -29,7 +29,7 @@ run_mode = "test"
 
 # 路径设置
 save_file = RESULT_ROOT / "1" / "102"
-load_file_test = RESULT_ROOT / "warp_train_1" / "108"
+load_file_test = RESULT_ROOT / "warp_train_1" / "109"
 # load_file_test = RESULT_ROOT / "warp_train_1" / "201"
 load_epi_test = None
 # load_epi_test = 400
