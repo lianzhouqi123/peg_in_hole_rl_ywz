@@ -28,8 +28,13 @@ class BatchedRewardScaling:
         m_b = batch_var * self.batch_count
         M2 = m_a + m_b + (delta ** 2) * self.count * self.batch_count / tot_count
         self.running_var = M2 / tot_count
+
+        # 【防坍缩修复】：强行限制方差下限，绝不让它除以小于 1.0 的数！
+        safe_var = torch.clamp(self.running_var, min=1.0)
+
         self.count = tot_count
-        return reward / (torch.sqrt(self.running_var) + 1e-8)
+
+        return reward / (torch.sqrt(safe_var) + 1e-8)
 
     def reset(self, done_mask):
         self.R[done_mask] = 0.0
@@ -71,6 +76,8 @@ def run_ppo_training(env, ppo, buffer, config):
         current_episode_reward = torch.zeros(num_envs, dtype=torch.float32, device=device)
         
         reset_counts = torch.zeros(4, dtype=torch.long, device=device)
+        best_avg_success_rate = 0.0
+        success_rate_history = []
 
         epoch_done_rewards = []
         epoch_done_success = []
@@ -134,6 +141,33 @@ def run_ppo_training(env, ppo, buffer, config):
         # 终端科学打印
         log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
                               reward_list, counts_cpu, avg_pos_err)
+
+        total_resets = np.sum(counts_cpu)
+        if total_resets > 0:
+            # 1. 计算当前局成功率并存入历史列表
+            current_success_rate = counts_cpu[0] / total_resets
+            success_rate_history.append(current_success_rate)
+            
+            # 2. 截取最近 20 局的成功率
+            recent_20_rates = success_rate_history[-20:]
+            
+            # 3. 只有当历史记录攒够了 20 局，才开始计算有效平均值
+            if len(recent_20_rates) == 20:
+                avg_success_rate = np.mean(recent_20_rates)
+                
+                # 4. 严苛的保存条件：
+                # (a) 过了 1/3 的预热期 (比如 3000局的 1000局之后)
+                # (b) 近 20 局平均成功率创下历史新高
+                # (c) 平均成功率超过底线 (如 80%)
+                if (episode > max_episodes / 3) and \
+                   (avg_success_rate >= best_avg_success_rate) and \
+                   (avg_success_rate > 0.8):
+                    
+                    best_avg_success_rate = avg_success_rate
+                    # 直接保存为 best 模型，覆盖上一个
+                    ppo.save_net(save_dir, name="_best")
+                    
+                    print(f"🌟 [模型保存] 突破 1/3 预热期！发现新高平均成功率: {avg_success_rate*100:.1f}% (近20局)，已保存至 best_actor.pth")
 
         if episode % save_freq == 0:
             ppo.save_net(save_dir, name=f"_{episode}")
