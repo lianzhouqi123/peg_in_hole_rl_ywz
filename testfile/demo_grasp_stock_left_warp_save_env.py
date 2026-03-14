@@ -26,10 +26,10 @@ if_test_time = False
 # ==========================================
 if_save_env = True
 # 强烈推荐使用 .pt 作为 Warp/PyTorch 并行架构的存储后缀
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4_large.pt"
 
 # 随机域 [3, 0] 开口角（deg）, [3, 1]没用
-pos_rdm_range = torch.tensor([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [5.0, 0]], device=device)
+pos_rdm_range = torch.tensor([[-0.015, 0.015], [-0.015, 0.015], [0.05, 0.07], [7.5, 0]], device=device)
 
 
 def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
@@ -284,19 +284,19 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
         print(f"[*] 成功！{num_envs} 个环境的底层全状态池已保存至: {env_save_path}")
         print("-" * 50)
 
-    # 6. 移动到插入点
-    print("Reached above insertion point, starting to move down to insert...\n")
-    target_end = my_env.insert_pose.clone()
-    sub_step_move(target_end, 600, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    # # 6. 移动到插入点
+    # print("Reached above insertion point, starting to move down to insert...\n")
+    # target_end = my_env.insert_pose.clone()
+    # sub_step_move(target_end, 600, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
 
-    # 7. 松手
-    print("Reached insertion point, starting to release...\n")
-    sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
+    # # 7. 松手
+    # print("Reached insertion point, starting to release...\n")
+    # sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
 
-    # 8. 移动到上方 (回撤)
-    print("Released stock, starting to move up for retreat...\n")
-    target_end = my_env.insert_pose + torch.tensor([0., 0., 0.1, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 600, gripper_val=0.0)
+    # # 8. 移动到上方 (回撤)
+    # print("Released stock, starting to move up for retreat...\n")
+    # target_end = my_env.insert_pose + torch.tensor([0., 0., 0.1, 0., 0., 0., 0.], device=device)
+    # sub_step_move(target_end, 600, gripper_val=0.0)
 
     print("Task completed, starting to plot results...\n")
 
@@ -336,4 +336,5 @@ def plot_results(steps, arm_q, arm_x, tar_q, tar_x, touch, wrench):
 
 if __name__ == "__main__":
     # 想要多大容量的池子，就把 num_envs 改成多少 (建议 2048 起步，甚至 10000 也没问题！)
-    grasp_stock_torch(num_envs=2048, show_mode="no_show", timestep_control=0.01)
+    # grasp_stock_torch(num_envs=2048, show_mode="no_show", timestep_control=0.01)
+    grasp_stock_torch(num_envs=10000, show_mode="no_show", timestep_control=0.01)

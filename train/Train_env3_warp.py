@@ -40,9 +40,10 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "204"
+save_file = RESULT_ROOT / "warp_train_1" / "301"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
+# env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -78,7 +79,7 @@ config = {
     'min_lr': 0.0,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 3000,
+    'max_episodes': 5000,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -88,7 +89,6 @@ config = {
     'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
-
 }
 
 

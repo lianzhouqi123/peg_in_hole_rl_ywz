@@ -45,6 +45,8 @@ class Env3Warp(PiBotEnv):
     def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, config={}):
         # 初始化基类 Warp 环境
         self.config = config
+        self.noise_v_linear = self.config.get("noise_v_linear", 0.005)
+        self.noise_v_angular =self.config.get("noise_v_angular", 0.01)
         super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control, config=self.config)
 
         self.eef_dn_controller = CartesianAdmittanceControllerWarp(num_envs=num_envs, dt=timestep_control)
@@ -101,37 +103,64 @@ class Env3Warp(PiBotEnv):
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
-        # 调用基类局部重置 (基类里会调 mjw.forward 更新物理状态)
+        # 1. 调用基类局部重置，这会处理底层物理引擎 qpos/qvel/ctrl 的恢复
         super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
 
-        # 扩充为 2D 掩码进行坐标广播
         mask_2d = env_mask.unsqueeze(-1)
 
-        # 直接提取全局的数据，再用 torch.where 进行条件覆盖
+        # --- 2. RL 相关的观测与控制器重置 ---
         pos = self.xpose_left[:, 0:3]
         quat = self.xpose_left[:, 3:7]
         rotvec = quat2axisangle(quat)
         new_xd = torch.cat([pos, rotvec], dim=-1)
 
-        # 1. 重置 RL 动作滤波器和目标位姿
+        # 默认先将其全置为无速度状态
         self.xd = torch.where(mask_2d, new_xd, self.xd)
         self.dxd = torch.where(mask_2d, 0.0, self.dxd)
         self.dxd_filtered = torch.where(mask_2d, 0.0, self.dxd_filtered)
         self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
 
-        # ==========================================
-        # 2. 重置导纳控制器 (完美避开 CPU 分支，支持局部/全局)
-        # ==========================================
+        # 导纳控制器重置
         self.eef_dn_controller.x_c = torch.where(mask_2d, self.xd.clone(), self.eef_dn_controller.x_c)
         self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
         
-        # 【新增】：彻底阻断“状态泄漏”，将发生重置的 env 的刚度/阻尼恢复默认值！
         default_Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device)
         default_Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device)
         self.eef_dn_controller.Kd = torch.where(mask_2d, default_Kd, self.eef_dn_controller.Kd)
         self.eef_dn_controller.Dd = torch.where(mask_2d, default_Dd, self.eef_dn_controller.Dd)
 
-        # 标定只在训练最开始的全局重置时执行
+        # ==========================================
+        # 【核心操作 3】：笛卡尔空间一致性动态加噪
+        # ==========================================
+        # 只要预设了噪音大小，就给重置的环境注入初速度！
+        if self.noise_v_linear > 0.0 or self.noise_v_angular > 0.0:
+            # 1. 笛卡尔噪声意图 [num_envs, 6]
+            noise_linear = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_linear, self.noise_v_linear)
+            noise_angular = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_angular, self.noise_v_angular)
+            noise_dxd = torch.cat([noise_linear, noise_angular], dim=-1)
+
+            # 2. 欺骗小脑：修改 RL 滤波器与导纳控制器状态，使其认为这股初速度是合法期望的
+            self.dxd = torch.where(mask_2d, noise_dxd, self.dxd)
+            self.dxd_filtered = torch.where(mask_2d, noise_dxd, self.dxd_filtered)
+            self.eef_dn_controller.x_c_dot = torch.where(mask_2d, noise_dxd, self.eef_dn_controller.x_c_dot)
+
+            # 3. 逆向映射：伪逆雅可比映射为关节速度噪声 dq = J_pinv * dx
+            jac = self.left_site_jac 
+            jac_pinv = torch.linalg.pinv(jac) 
+            noise_dq = torch.bmm(jac_pinv, noise_dxd.unsqueeze(-1)).squeeze(-1) # [num_envs, 6]
+
+            # 4. 注射躯体：仅修改机械臂的左臂 6 个关节速度，保护夹爪不掉件！
+            noise_qvel = torch.zeros((self.num_envs, self.mj_model.nv), device=device)
+            dof_adrs = self.arm.joint_left_dof_adrs
+            noise_qvel[:, dof_adrs] = noise_dq
+
+            self.qvel_torch[:] = torch.where(mask_2d, self.qvel_torch + noise_qvel, self.qvel_torch)
+            
+            # 重新应用物理引擎使速度噪声即刻生效
+            import mujoco_warp as mjw
+            mjw.forward(self.mjw_model, self.mjw_data)
+
+        # --- 4. 继续后续的 RL 初始化与计算 ---
         if is_global_reset:
             self.wrench_bias.zero_()
             for _ in range(10):
@@ -139,11 +168,6 @@ class Env3Warp(PiBotEnv):
                 self.wrench_bias += self.xwrench_eef_left_raw.clone()
             self.wrench_bias /= 10.0
 
-        # ==========================================
-        # 3. 如果你采用了上一轮对话中的【极简 Reward】方案，
-        # 其实下面这四行 (prev_pos_err, prev_ori_err) 全都可以删掉了！
-        # 但为了兼容性，目前先保留：
-        # ==========================================
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
@@ -156,17 +180,13 @@ class Env3Warp(PiBotEnv):
         self.prev_pos_err = torch.where(env_mask, new_prev_pos_err, self.prev_pos_err)
         self.prev_ori_err = torch.where(env_mask, new_prev_ori_err, self.prev_ori_err)
 
-        # ==========================================
-        # 4. 历史观测堆叠：重置时填满历史 Buffer
-        # ==========================================
+        # 5. 历史观测堆叠：必须在加噪并且 forward() 之后采集！
+        # 此时采集到的单帧观测完美包含了你刚刚注入的初始速度和力矩噪声。
         initial_frame = self._get_single_frame()
-        # 扩展 mask 以匹配 3D 的 obs_history: [num_envs, 1, 1]
         mask_3d = env_mask.view(-1, 1, 1) 
-        # 把初始帧复制 5 份填满整个历史窗口
         initial_frame_expanded = initial_frame.unsqueeze(1).expand(-1, self.history_len, -1)
         self.obs_history = torch.where(mask_3d, initial_frame_expanded, self.obs_history)
 
-        # 步数计数器重置
         self.i_step = torch.where(env_mask, 0, self.i_step)
 
     def step_physics_only(self):
@@ -360,11 +380,11 @@ class Env3Warp(PiBotEnv):
         is_deep_enough = err_z < 0.002 
 
         # 2. 夹紧方向必须对中 (Y轴)
-        is_y_aligned = err_y < 0.003 
+        is_y_aligned = err_y < 0.005 
 
         # 3. 贯通方向放宽 (X轴)
         # 允许它在槽里前后有 4 厘米的偏差
-        is_x_in_slot = err_x < 0.003 
+        is_x_in_slot = err_x < 0.005
 
         # 4. 姿态不能太歪 (防止斜卡在孔口)
         is_ori_correct = ori_err < 0.15

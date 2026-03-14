@@ -114,8 +114,6 @@ class PiBotEnv:
         self._timestep = 0.002
         self.timestep_control = timestep_control
         self.config = config
-        self.noise_v_linear = self.config.get("noise_v_linear", 0.005)
-        self.noise_v_angular =self.config.get("noise_v_angular", 0.01)
 
         # 创建机器人
         self.arm = PiBot_left_warp()
@@ -240,19 +238,15 @@ class PiBotEnv:
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
         """
-        全并行环境重置。
-        :param noise_v_linear:  末端笛卡尔线速度噪声上限 (m/s)
-        :param noise_v_angular: 末端笛卡尔角速度噪声上限 (rad/s)
+        底层物理基类的重置 (仅负责物理状态、关节系、底层控制器清零，不涉及 RL 加噪)
         """
-        # 1. 如果没有传掩码，全员重置
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
-        # 扩充为 2D 掩码，方便后续与位姿张量广播
         mask_2d = env_mask.unsqueeze(-1)
 
         # ==========================================
-        # 独立变量随机化生成 (供 .npz 或纯硬编码初始化使用)
+        # 独立变量随机化生成
         # ==========================================
         if if_vise_open_rdm:
             rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
@@ -273,9 +267,7 @@ class PiBotEnv:
         # ==========================================
         if if_reset_data:
             if hasattr(self, 'is_state_pool') and self.is_state_pool:
-                # ---------------------------------------------------
-                # 分支 A：加载的是 .pt 状态池
-                # ---------------------------------------------------
+                # 分支 A：.pt 状态池
                 sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
 
                 self.qpos_torch[:] = torch.where(mask_2d, self.state_pool['qpos'][sampled_idx], self.qpos_torch)
@@ -283,7 +275,6 @@ class PiBotEnv:
                 self.ctrl_torch[:] = torch.where(mask_2d, self.state_pool['ctrl'][sampled_idx], self.ctrl_torch)
                 self.qacc_warmstart_torch[:] = torch.where(mask_2d, self.state_pool['qacc_warmstart'][sampled_idx], self.qacc_warmstart_torch)
 
-                # 使用池子中已经存好的随机目标，而不是刚刚生成的
                 self.vise_open_dis = torch.where(env_mask, self.state_pool['vise_open_dis'][sampled_idx], self.vise_open_dis)
                 self.vise_base_pos = torch.where(mask_2d, self.state_pool['vise_base_pos'][sampled_idx], self.vise_base_pos)
 
@@ -298,9 +289,7 @@ class PiBotEnv:
                 self.zk_controller.ddq_last = torch.where(env_mask, self.state_pool['zk_ddq_last'][sampled_idx], self.zk_controller.ddq_last)
 
             elif hasattr(self, 'reset_data') and self.reset_data is not None:
-                # ---------------------------------------------------
-                # 分支 B：兼容老的 .npz 单状态导入
-                # ---------------------------------------------------
+                # 分支 B：.npz 单状态
                 nq, nv = self.mj_model.nq, self.mj_model.nv
                 state_bytes = self.reset_data['state_bytes']
 
@@ -310,7 +299,6 @@ class PiBotEnv:
                 qvel_tgt = torch.tensor(state_bytes[nq:nq + nv], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                 self.qvel_torch[:] = torch.where(mask_2d, qvel_tgt, self.qvel_torch)
 
-                # 强行用刚生成的随机值覆盖关节中的虎钳位置 (因为 npz 是单状态)
                 vise_open_2d = self.vise_open_dis.unsqueeze(-1)
                 self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
                 self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
@@ -343,43 +331,11 @@ class PiBotEnv:
             else:
                 raise ValueError("未加载任何数据！请确保调用过 load_environment_state")
 
-            # ==========================================
-            # 【公共操作】：同步引擎与笛卡尔空间一致性加噪
-            # ==========================================
-            # 先同步物理引擎，使得我们可以提取当前最新的雅可比矩阵
+            # 在这里仅作底层的第一次状态同步
             mjw.forward(self.mjw_model, self.mjw_data)
 
-            # 如果用户设置了噪声，进行“大脑-躯体一致性加噪”
-            if self.noise_v_linear > 0.0 or self.noise_v_angular > 0.0:
-                # 1. 笛卡尔噪声意图 [num_envs, 6]
-                noise_linear = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_linear, self.noise_v_linear)
-                noise_angular = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_angular, self.noise_v_angular)
-                noise_dxd = torch.cat([noise_linear, noise_angular], dim=-1)
-
-                # 2. 欺骗小脑：修改 RL 滤波器与导纳控制器状态
-                self.dxd = torch.where(mask_2d, noise_dxd, self.dxd)
-                self.dxd_filtered = torch.where(mask_2d, noise_dxd, self.dxd_filtered)
-                self.eef_dn_controller.x_c_dot = torch.where(mask_2d, noise_dxd, self.eef_dn_controller.x_c_dot)
-
-                # 3. 逆向映射：伪逆雅可比映射为关节速度噪声 dq = J_pinv * dx
-                jac = self.left_site_jac 
-                jac_pinv = torch.linalg.pinv(jac) 
-                noise_dq = torch.bmm(jac_pinv, noise_dxd.unsqueeze(-1)).squeeze(-1) # [num_envs, 6]
-
-                # 4. 注射躯体：仅修改机械臂的 6 个关节速度，保护夹爪！
-                noise_qvel = torch.zeros((self.num_envs, self.mj_model.nv), device=device)
-                dof_adrs = self.arm.joint_left_dof_adrs
-                noise_qvel[:, dof_adrs] = noise_dq
-
-                self.qvel_torch[:] = torch.where(mask_2d, self.qvel_torch + noise_qvel, self.qvel_torch)
-                
-                # 重新应用物理引擎使速度噪声生效
-                mjw.forward(self.mjw_model, self.mjw_data)
-
         else:
-            # ---------------------------------------------------
             # 分支 C：非导入模式（纯净硬编码初始化）
-            # ---------------------------------------------------
             arm_init = torch.tensor([90.0, -70.0, 70.0, 0.0, 80.0, 0.0, 0.0], dtype=torch.float32, device=device) * (torch.pi / 180.0)
             stock_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107], dtype=torch.float32, device=device)
 
@@ -413,10 +369,6 @@ class PiBotEnv:
             self.controller.integral[:] = torch.where(mask_2d, 0.0, self.controller.integral)
             self.wrench_eef_left[:] = torch.where(mask_2d, 0.0, self.wrench_eef_left)
             self.xwrench_eef_left[:] = torch.where(mask_2d, 0.0, self.xwrench_eef_left)
-
-            self.dxd = torch.where(mask_2d, 0.0, self.dxd)
-            self.dxd_filtered = torch.where(mask_2d, 0.0, self.dxd_filtered)
-            self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
 
         self.render()
 
