@@ -85,7 +85,9 @@ config = {
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': False,
-    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]])
+    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
+    "noise_v_linear": 0.0,
+    "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 }
 
 

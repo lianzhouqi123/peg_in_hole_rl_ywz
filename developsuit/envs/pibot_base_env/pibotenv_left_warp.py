@@ -114,6 +114,8 @@ class PiBotEnv:
         self._timestep = 0.002
         self.timestep_control = timestep_control
         self.config = config
+        self.noise_v_linear = self.config.get("noise_v_linear", 0.005)
+        self.noise_v_angular =self.config.get("noise_v_angular", 0.01)
 
         # 创建机器人
         self.arm = PiBot_left_warp()
@@ -236,8 +238,12 @@ class PiBotEnv:
             # 重置计时器为下一次渲染做准备
             self._step_start = time.time()
 
-    # 初始化环境
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
+        """
+        全并行环境重置。
+        :param noise_v_linear:  末端笛卡尔线速度噪声上限 (m/s)
+        :param noise_v_angular: 末端笛卡尔角速度噪声上限 (rad/s)
+        """
         # 1. 如果没有传掩码，全员重置
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
@@ -246,112 +252,171 @@ class PiBotEnv:
         mask_2d = env_mask.unsqueeze(-1)
 
         # ==========================================
-        # 【全并行随机化 1】：虎钳开口距离
+        # 独立变量随机化生成 (供 .npz 或纯硬编码初始化使用)
         # ==========================================
         if if_vise_open_rdm:
-            # 直接为所有人生成随机数，然后只挑选 mask=True 的覆盖进去，0 阻塞！
             rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
             self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
         else:
-            rand_vise = torch.ones(self.num_envs, dtype=torch.float32, device=device) * 0.0005  # 72mm
+            rand_vise = torch.ones(self.num_envs, dtype=torch.float32, device=device) * 0.0005
             self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
 
-        # ==========================================
-        # 【全并行随机化 2】：虎钳底座位置 (新增)
-        # ==========================================
         if if_vise_base_rdm:
-            # 直接对预分配张量的列切片进行原位均匀分布采样，0 显存分配！
             self.rand_base[:, 0].uniform_(self.vise_base_pos_range[0][0], self.vise_base_pos_range[0][1])
             self.rand_base[:, 1].uniform_(self.vise_base_pos_range[1][0], self.vise_base_pos_range[1][1])
-            
             self.vise_base_pos = torch.where(mask_2d, self.rand_base, self.vise_base_pos)
         else:
-            # 终极优化：torch.where 直接支持标量！连 zero_base 张量都不用创建！
-            # GPU 会自动把 0.0 广播并填充到 mask_2d 为 True 的位置
             self.vise_base_pos = torch.where(mask_2d, 0.0, self.vise_base_pos)
 
         # ==========================================
         # 物理状态重置与覆盖
         # ==========================================
         if if_reset_data:
-            if not hasattr(self, 'reset_data') or self.reset_data is None:
-                raise ValueError("reset_data还未导入！")
+            if hasattr(self, 'is_state_pool') and self.is_state_pool:
+                # ---------------------------------------------------
+                # 分支 A：加载的是 .pt 状态池
+                # ---------------------------------------------------
+                sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
 
-            nq, nv = self.mj_model.nq, self.mj_model.nv
-            state_bytes = self.reset_data['state_bytes']
+                self.qpos_torch[:] = torch.where(mask_2d, self.state_pool['qpos'][sampled_idx], self.qpos_torch)
+                self.qvel_torch[:] = torch.where(mask_2d, self.state_pool['qvel'][sampled_idx], self.qvel_torch)
+                self.ctrl_torch[:] = torch.where(mask_2d, self.state_pool['ctrl'][sampled_idx], self.ctrl_torch)
+                self.qacc_warmstart_torch[:] = torch.where(mask_2d, self.state_pool['qacc_warmstart'][sampled_idx], self.qacc_warmstart_torch)
 
-            # 使用 torch.where 完全避免了动态张量切片引发的底层重分配
-            qpos_tgt = torch.tensor(state_bytes[0:nq], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-            self.qpos_torch[:] = torch.where(mask_2d, qpos_tgt, self.qpos_torch)
+                # 使用池子中已经存好的随机目标，而不是刚刚生成的
+                self.vise_open_dis = torch.where(env_mask, self.state_pool['vise_open_dis'][sampled_idx], self.vise_open_dis)
+                self.vise_base_pos = torch.where(mask_2d, self.state_pool['vise_base_pos'][sampled_idx], self.vise_base_pos)
 
-            qvel_tgt = torch.tensor(state_bytes[nq:nq + nv], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-            self.qvel_torch[:] = torch.where(mask_2d, qvel_tgt, self.qvel_torch)
+                self.controller.integral[:] = torch.where(mask_2d, self.state_pool['arm_integral'][sampled_idx], self.controller.integral)
+                self.wrench_eef_left[:] = torch.where(mask_2d, self.state_pool['wrench_eef_left'][sampled_idx], self.wrench_eef_left)
+                self.xwrench_eef_left[:] = torch.where(mask_2d, self.state_pool['xwrench_eef_left'][sampled_idx], self.xwrench_eef_left)
+
+                self.zk_controller.omega = torch.where(env_mask, self.state_pool['zk_omega'][sampled_idx], self.zk_controller.omega)
+                self.zk_controller.T_touch_old = torch.where(env_mask, self.state_pool['zk_T_touch_old'][sampled_idx], self.zk_controller.T_touch_old)
+                self.zk_controller.flag_touch_current = torch.where(env_mask, self.state_pool['zk_flag_touch_current'][sampled_idx], self.zk_controller.flag_touch_current)
+                self.zk_controller.T_touch_filtered = torch.where(env_mask, self.state_pool['zk_T_touch_filtered'][sampled_idx], self.zk_controller.T_touch_filtered)
+                self.zk_controller.ddq_last = torch.where(env_mask, self.state_pool['zk_ddq_last'][sampled_idx], self.zk_controller.ddq_last)
+
+            elif hasattr(self, 'reset_data') and self.reset_data is not None:
+                # ---------------------------------------------------
+                # 分支 B：兼容老的 .npz 单状态导入
+                # ---------------------------------------------------
+                nq, nv = self.mj_model.nq, self.mj_model.nv
+                state_bytes = self.reset_data['state_bytes']
+
+                qpos_tgt = torch.tensor(state_bytes[0:nq], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                self.qpos_torch[:] = torch.where(mask_2d, qpos_tgt, self.qpos_torch)
+
+                qvel_tgt = torch.tensor(state_bytes[nq:nq + nv], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                self.qvel_torch[:] = torch.where(mask_2d, qvel_tgt, self.qvel_torch)
+
+                # 强行用刚生成的随机值覆盖关节中的虎钳位置 (因为 npz 是单状态)
+                vise_open_2d = self.vise_open_dis.unsqueeze(-1)
+                self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
+                self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
+                self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(mask_2d, self.vise_base_pos, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs])
+
+                if 'physics_ctrl' in self.reset_data:
+                    ctrl_tgt = torch.tensor(self.reset_data['physics_ctrl'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.ctrl_torch[:] = torch.where(mask_2d, ctrl_tgt, self.ctrl_torch)
+
+                if 'qacc_warmstart' in self.reset_data:
+                    qacc_tgt = torch.tensor(self.reset_data['qacc_warmstart'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.qacc_warmstart_torch[:] = torch.where(mask_2d, qacc_tgt, self.qacc_warmstart_torch)
+
+                if 'zk_omega' in self.reset_data:
+                    self.zk_controller.omega = torch.where(env_mask, float(self.reset_data['zk_omega'].item()), self.zk_controller.omega)
+                    self.zk_controller.T_touch_old = torch.where(env_mask, float(self.reset_data['zk_T_touch_old'].item()), self.zk_controller.T_touch_old)
+                    self.zk_controller.flag_touch_current = torch.where(env_mask, bool(self.reset_data['zk_flag_touch_current'].item()), self.zk_controller.flag_touch_current)
+                    self.zk_controller.T_touch_filtered = torch.where(env_mask, float(self.reset_data['zk_T_touch_filtered'].item()), self.zk_controller.T_touch_filtered)
+                    self.zk_controller.ddq_last = torch.where(env_mask, float(self.reset_data['zk_ddq_last'].item()), self.zk_controller.ddq_last)
+
+                if 'arm_integral' in self.reset_data:
+                    integ_tgt = torch.tensor(self.reset_data['arm_integral'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.controller.integral[:] = torch.where(mask_2d, integ_tgt, self.controller.integral)
+
+                if 'wrench_eef_left' in self.reset_data:
+                    w_tgt = torch.tensor(self.reset_data['wrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.wrench_eef_left[:] = torch.where(mask_2d, w_tgt, self.wrench_eef_left)
+                    xw_tgt = torch.tensor(self.reset_data['xwrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.xwrench_eef_left[:] = torch.where(mask_2d, xw_tgt, self.xwrench_eef_left)
+            else:
+                raise ValueError("未加载任何数据！请确保调用过 load_environment_state")
 
             # ==========================================
-            # 将随机化后的值强制写入到底层关节张量中
+            # 【公共操作】：同步引擎与笛卡尔空间一致性加噪
             # ==========================================
-            # 1. 覆盖虎钳开口
-            vise_open_2d = self.vise_open_dis.unsqueeze(-1)
-            self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(
-                mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs]
-            )
-            self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(
-                mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs]
-            )
-
-            # 2. 覆盖虎钳底座 X 和 Y (新增)
-            # 假设你已经在 arm 类中定义了 base 关节的地址列表，例如 self.arm.joint_vise_base_qpos_adrs (长度为 2)
-            # 如果你定义的是分开的 x_adrs 和 y_adrs，请将下面这行拆开写
-            self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(
-                mask_2d, 
-                self.vise_base_pos, 
-                self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs]
-            )
-
-            # ==========================================
-            # 恢复其余控制与滤波状态
-            # ==========================================
-            if 'physics_ctrl' in self.reset_data:
-                if not hasattr(self, 'ctrl_torch'): self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
-                ctrl_tgt = torch.tensor(self.reset_data['physics_ctrl'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-                self.ctrl_torch[:] = torch.where(mask_2d, ctrl_tgt, self.ctrl_torch)
-
-            if 'qacc_warmstart' in self.reset_data:
-                if not hasattr(self, 'qacc_warmstart_torch'): self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
-                qacc_tgt = torch.tensor(self.reset_data['qacc_warmstart'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-                self.qacc_warmstart_torch[:] = torch.where(mask_2d, qacc_tgt, self.qacc_warmstart_torch)
-
-            # 让修改后的张量生效到物理引擎缓存
+            # 先同步物理引擎，使得我们可以提取当前最新的雅可比矩阵
             mjw.forward(self.mjw_model, self.mjw_data)
 
-            if 'zk_omega' in self.reset_data:
-                zk_w_val = float(self.reset_data['zk_omega'].item())
-                self.zk_controller.omega = torch.where(env_mask, zk_w_val, self.zk_controller.omega)
+            # 如果用户设置了噪声，进行“大脑-躯体一致性加噪”
+            if self.noise_v_linear > 0.0 or self.noise_v_angular > 0.0:
+                # 1. 笛卡尔噪声意图 [num_envs, 6]
+                noise_linear = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_linear, self.noise_v_linear)
+                noise_angular = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_angular, self.noise_v_angular)
+                noise_dxd = torch.cat([noise_linear, noise_angular], dim=-1)
 
-                zk_t_old = float(self.reset_data['zk_T_touch_old'].item())
-                self.zk_controller.T_touch_old = torch.where(env_mask, zk_t_old, self.zk_controller.T_touch_old)
+                # 2. 欺骗小脑：修改 RL 滤波器与导纳控制器状态
+                self.dxd = torch.where(mask_2d, noise_dxd, self.dxd)
+                self.dxd_filtered = torch.where(mask_2d, noise_dxd, self.dxd_filtered)
+                self.eef_dn_controller.x_c_dot = torch.where(mask_2d, noise_dxd, self.eef_dn_controller.x_c_dot)
 
-                zk_f_curr = bool(self.reset_data['zk_flag_touch_current'].item())
-                self.zk_controller.flag_touch_current = torch.where(env_mask, zk_f_curr, self.zk_controller.flag_touch_current)
+                # 3. 逆向映射：伪逆雅可比映射为关节速度噪声 dq = J_pinv * dx
+                jac = self.left_site_jac 
+                jac_pinv = torch.linalg.pinv(jac) 
+                noise_dq = torch.bmm(jac_pinv, noise_dxd.unsqueeze(-1)).squeeze(-1) # [num_envs, 6]
 
-                zk_t_filt = float(self.reset_data['zk_T_touch_filtered'].item())
-                self.zk_controller.T_touch_filtered = torch.where(env_mask, zk_t_filt, self.zk_controller.T_touch_filtered)
+                # 4. 注射躯体：仅修改机械臂的 6 个关节速度，保护夹爪！
+                noise_qvel = torch.zeros((self.num_envs, self.mj_model.nv), device=device)
+                dof_adrs = self.arm.joint_left_dof_adrs
+                noise_qvel[:, dof_adrs] = noise_dq
 
-                zk_ddq = float(self.reset_data['zk_ddq_last'].item())
-                self.zk_controller.ddq_last = torch.where(env_mask, zk_ddq, self.zk_controller.ddq_last)
+                self.qvel_torch[:] = torch.where(mask_2d, self.qvel_torch + noise_qvel, self.qvel_torch)
+                
+                # 重新应用物理引擎使速度噪声生效
+                mjw.forward(self.mjw_model, self.mjw_data)
 
-            if 'arm_integral' in self.reset_data:
-                integ_tgt = torch.tensor(self.reset_data['arm_integral'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-                self.controller.integral[:] = torch.where(mask_2d, integ_tgt, self.controller.integral)
-
-            if 'wrench_eef_left' in self.reset_data:
-                w_tgt = torch.tensor(self.reset_data['wrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-                self.wrench_eef_left[:] = torch.where(mask_2d, w_tgt, self.wrench_eef_left)
-
-                xw_tgt = torch.tensor(self.reset_data['xwrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-                self.xwrench_eef_left[:] = torch.where(mask_2d, xw_tgt, self.xwrench_eef_left)
         else:
-            raise ValueError("没有设置非导入模式，请导入 reset data 并设置 if_reset_data=True")
+            # ---------------------------------------------------
+            # 分支 C：非导入模式（纯净硬编码初始化）
+            # ---------------------------------------------------
+            arm_init = torch.tensor([90.0, -70.0, 70.0, 0.0, 80.0, 0.0, 0.0], dtype=torch.float32, device=device) * (torch.pi / 180.0)
+            stock_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107], dtype=torch.float32, device=device)
+
+            arm_init_batch = arm_init.unsqueeze(0).expand(self.num_envs, -1)
+            stock_pose_init_batch = stock_pose_init.unsqueeze(0).expand(self.num_envs, -1)
+
+            self.qpos_torch[:, self.arm.joint_qpos_adrs] = torch.where(mask_2d, arm_init_batch, self.qpos_torch[:, self.arm.joint_qpos_adrs])
+            self.qpos_torch[:, self.arm.stock_qpos_adrs] = torch.where(mask_2d, stock_pose_init_batch, self.qpos_torch[:, self.arm.stock_qpos_adrs])
+            self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(mask_2d, self.vise_base_pos, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs])
+            
+            vise_open_2d = self.vise_open_dis.unsqueeze(-1)
+            self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
+            self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
+
+            self.qvel_torch[:] = torch.where(mask_2d, 0.0, self.qvel_torch)
+            
+            if not hasattr(self, 'ctrl_torch'): self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
+            self.ctrl_torch[:] = torch.where(mask_2d, 0.0, self.ctrl_torch)
+            
+            if not hasattr(self, 'qacc_warmstart_torch'): self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
+            self.qacc_warmstart_torch[:] = torch.where(mask_2d, 0.0, self.qacc_warmstart_torch)
+
+            mjw.forward(self.mjw_model, self.mjw_data)
+
+            self.zk_controller.omega = torch.where(env_mask, 0.0, self.zk_controller.omega)
+            self.zk_controller.T_touch_old = torch.where(env_mask, 0.0, self.zk_controller.T_touch_old)
+            self.zk_controller.flag_touch_current = torch.where(env_mask, False, self.zk_controller.flag_touch_current)
+            self.zk_controller.T_touch_filtered = torch.where(env_mask, 0.0, self.zk_controller.T_touch_filtered)
+            self.zk_controller.ddq_last = torch.where(env_mask, 0.0, self.zk_controller.ddq_last)
+
+            self.controller.integral[:] = torch.where(mask_2d, 0.0, self.controller.integral)
+            self.wrench_eef_left[:] = torch.where(mask_2d, 0.0, self.wrench_eef_left)
+            self.xwrench_eef_left[:] = torch.where(mask_2d, 0.0, self.xwrench_eef_left)
+
+            self.dxd = torch.where(mask_2d, 0.0, self.dxd)
+            self.dxd_filtered = torch.where(mask_2d, 0.0, self.dxd_filtered)
+            self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
 
         self.render()
 
@@ -425,12 +490,28 @@ class PiBotEnv:
         self.render()
 
     def load_environment_state(self, load_path):
+        """
+        兼容读取：同时支持老的 .npz 单状态文件 和 新的 .pt 高动态状态池文件
+        """
         if not os.path.exists(load_path):
             raise FileNotFoundError(f"找不到状态文件: {load_path}")
-
-        # 加载 npz 文件并转为普通字典，防止文件闭包锁
-        loaded = np.load(load_path, allow_pickle=True)
-        self.reset_data = {k: loaded[k] for k in loaded.files}
+            
+        load_path_str = str(load_path)
+        
+        if load_path_str.endswith('.pt'):
+            self.is_state_pool = True
+            self.state_pool = torch.load(load_path, map_location=device)
+            self.pool_size = self.state_pool['qpos'].shape[0]
+            print(f"[*] 成功加载离线状态池 (.pt)，容量: {self.pool_size} 个环境快照。")
+            
+        elif load_path_str.endswith('.npz'):
+            self.is_state_pool = False
+            loaded = np.load(load_path, allow_pickle=True)
+            self.reset_data = {k: loaded[k] for k in loaded.files}
+            print(f"[*] 成功加载单状态文件 (.npz)。")
+            
+        else:
+            raise ValueError("不支持的文件格式，请使用 .pt 或 .npz 后缀的文件。")
 
     def monitor_memory_peaks(self):
         """

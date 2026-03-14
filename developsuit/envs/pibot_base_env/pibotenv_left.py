@@ -92,12 +92,16 @@ class Zk_Controller:
         return ddq
 
 class PiBotEnv:
-    def __init__(self, show_mode="no_show", timestep_control=0.01):
+    def __init__(self, show_mode="no_show", timestep_control=0.01, config={}):
+        self.config=config
         self.show_mode = show_mode
         # g = np.array([0., 0., 0.])
         g = np.array([0., 0., -9.8])
         self._timestep = 0.002
         self.timestep_control = timestep_control
+        self.noise_v_linear = self.config.get("noise_v_linear", 0.005)
+        self.noise_v_angular =self.config.get("noise_v_angular", 0.01)
+        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
 
         # 创建机器人
         self.arm = PiBot_left()
@@ -124,7 +128,7 @@ class PiBotEnv:
         self.wrench_filter_coef = 0.01  # 越小越平滑
         self.vise_open_dis = np.zeros([1])
         self.vise_base_pos = np.zeros([2])
-        self.vise_base_pos_range = np.array([[-0.01, 0.01], [-0.01, 0.01]])
+        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
 
         # 控制给入标志
         self.arm_control_flag = False
@@ -177,13 +181,17 @@ class PiBotEnv:
 
     # 初始化环境
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False):
+        """
+        环境重置。
+        :param noise_v_linear:  末端笛卡尔线速度噪声上限 (m/s)
+        :param noise_v_angular: 末端笛卡尔角速度噪声上限 (rad/s)
+        """
         # 随机化虎钳夹角 偏置已71mm，0.0035对应80mm
         if if_vise_open_rdm:
             self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0045)
         else:
             self.vise_open_dis = np.ones([2]) * 0.0005  # 72mm
-            # self.vise_open_dis = np.ones([2]) * 0.004055
-        
+            
         if if_vise_base_rdm:
             x = np.random.uniform(self.vise_base_pos_range[0, 0], self.vise_base_pos_range[0, 1])
             y = np.random.uniform(self.vise_base_pos_range[1, 0], self.vise_base_pos_range[1, 1])
@@ -192,47 +200,107 @@ class PiBotEnv:
             self.vise_base_pos = np.zeros([2])
 
         if if_reset_data:
-            if self.reset_data is None:
-                raise "reset_data还未导入，请通过 self.load_environment_state(load_path) 导入"
-            # 0. 恢复物理核心状态 (位置和速度)
-            self.physics.set_state(self.reset_data['state_bytes'])
+            if hasattr(self, 'is_state_pool') and self.is_state_pool:
+                # ---------------------------------------------------
+                # 分支 A：从 .pt 状态池中随机抽样并转化为 NumPy
+                # ---------------------------------------------------
+                idx = np.random.randint(0, self.pool_size)
 
-            # 1. 恢复电机力矩
-            if 'physics_ctrl' in self.reset_data:
-                self.physics.data.ctrl[:] = self.reset_data['physics_ctrl'][:]
+                # 1. 恢复物理核心状态 (将 Torch Tensor 转为 NumPy Array)
+                self.physics.data.qpos[:] = self.state_pool['qpos'][idx].numpy()
+                self.physics.data.qvel[:] = self.state_pool['qvel'][idx].numpy()
+                self.physics.data.ctrl[:] = self.state_pool['ctrl'][idx].numpy()
+                self.physics.data.qacc_warmstart[:] = self.state_pool['qacc_warmstart'][idx].numpy()
+
+                # 使用池子中的随机化目标
+                self.vise_open_dis = self.state_pool['vise_open_dis'][idx].numpy()
+                self.vise_base_pos = self.state_pool['vise_base_pos'][idx].numpy()
+
+                self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
+                self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
+
+                self.physics.forward()
+
+                # 2. 恢复控制与滤波状态
+                self.controller.integral[:] = self.state_pool['arm_integral'][idx].numpy()
+                self.wrench_eef_left[:] = self.state_pool['wrench_eef_left'][idx].numpy()
+                self.xwrench_eef_left[:] = self.state_pool['xwrench_eef_left'][idx].numpy()
+
+                # 标量使用 .item() 提取
+                self.zk_controller.omega = self.state_pool['zk_omega'][idx].item()
+                self.zk_controller.T_touch_old = self.state_pool['zk_T_touch_old'][idx].item()
+                self.zk_controller.flag_touch_current = self.state_pool['zk_flag_touch_current'][idx].item()
+                self.zk_controller.T_touch_filtered = self.state_pool['zk_T_touch_filtered'][idx].item()
+                self.zk_controller.ddq_last = self.state_pool['zk_ddq_last'][idx].item()
+
+            elif hasattr(self, 'reset_data') and self.reset_data is not None:
+                # ---------------------------------------------------
+                # 分支 B：兼容老的 .npz 单状态导入
+                # ---------------------------------------------------
+                self.physics.set_state(self.reset_data['state_bytes'])
+
+                if 'physics_ctrl' in self.reset_data:
+                    self.physics.data.ctrl[:] = self.reset_data['physics_ctrl'][:]
+                if 'qacc_warmstart' in self.reset_data:
+                    self.physics.data.qacc_warmstart[:] = self.reset_data['qacc_warmstart'][:]
+
+                self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
+                self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
+
+                self.physics.forward()
+
+                if 'zk_omega' in self.reset_data:
+                    self.zk_controller.omega = self.reset_data['zk_omega'].item()
+                    self.zk_controller.T_touch_old = self.reset_data['zk_T_touch_old'].item()
+                    self.zk_controller.flag_touch_current = self.reset_data['zk_flag_touch_current'].item()
+                    self.zk_controller.T_touch_filtered = self.reset_data['zk_T_touch_filtered'].item()
+                    self.zk_controller.ddq_last = self.reset_data['zk_ddq_last'].item()
+
+                if 'arm_integral' in self.reset_data:
+                    self.controller.integral[:] = self.reset_data['arm_integral'][:]
+
+                if 'wrench_eef_left' in self.reset_data:
+                    self.wrench_eef_left[:] = self.reset_data['wrench_eef_left'][:]
+                    self.xwrench_eef_left[:] = self.reset_data['xwrench_eef_left'][:]
+            else:
+                raise ValueError("未加载任何数据！请确保调用过 load_environment_state(load_path)")
 
             # =======================================================
-            # 【终极补丁】：把热启动缓存塞回给求解器！
+            # 【终极补丁】：笛卡尔空间一致性动态加噪
             # =======================================================
-            if 'qacc_warmstart' in self.reset_data:
-                self.physics.data.qacc_warmstart[:] = self.reset_data['qacc_warmstart'][:]
+            if self.noise_v_linear > 0.0 or self.noise_v_angular > 0.0:
+                # 1. 笛卡尔噪声意图 [6]
+                noise_linear = np.random.uniform(-self.noise_v_linear, self.noise_v_linear, 3)
+                noise_angular = np.random.uniform(-self.noise_v_angular, self.noise_v_angular, 3)
+                noise_dxd = np.concatenate([noise_linear, noise_angular])
 
-            self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
-            self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
+                # 2. 欺骗小脑：修改 RL 滤波器与导纳控制器状态
+                # （假设你的 dm_control 环境的属性结构与 warp 版相似）
+                if hasattr(self, 'dxd'):
+                    self.dxd = noise_dxd.copy()
+                if hasattr(self, 'dxd_filtered'):
+                    self.dxd_filtered = noise_dxd.copy()
+                if hasattr(self, 'eef_dn_controller'):
+                    self.eef_dn_controller.x_c_dot = noise_dxd.copy()
 
-            # 此时再调用 forward()，MuJoCo 的接触求解器就会看到 qacc_warmstart 里有值
-            # 它会立刻将其作为迭代起点（热启动），瞬间收敛出和连续运行完全一致的完美接触力！
-            self.physics.forward()
+                # 3. 逆向映射：伪逆雅可比映射为关节速度噪声 dq = J_pinv * dx
+                # 前提：你的 dm_control 版本中存在 self.left_site_jac 属性返回当前 6x6 雅可比矩阵
+                if hasattr(self, 'left_site_jac_physics'):
+                    jac = self.left_site_jac_physics
+                    jac_pinv = np.linalg.pinv(jac)
+                    noise_dq = jac_pinv @ noise_dxd
 
-            # 2. 恢复 Zk_Controller 及其他环境状态
-            if 'zk_omega' in self.reset_data:
-                self.zk_controller.omega = self.reset_data['zk_omega'].item()
-                self.zk_controller.T_touch_old = self.reset_data['zk_T_touch_old'].item()
-                self.zk_controller.flag_touch_current = self.reset_data['zk_flag_touch_current'].item()
-                self.zk_controller.T_touch_filtered = self.reset_data['zk_T_touch_filtered'].item()
-                self.zk_controller.ddq_last = self.reset_data['zk_ddq_last'].item()
+                    # 4. 注射躯体：仅修改机械臂的 6 个关节速度，保护夹爪！
+                    self.arm_qvel_left[:] += noise_dq
 
-            if 'arm_integral' in self.reset_data:
-                self.controller.integral[:] = self.reset_data['arm_integral'][:]
+                    # 再次前向传播以生效
+                    self.physics.forward()
+                else:
+                    print("警告: 缺少 left_site_jac_physics 属性，无法在 dm_control 环境中执行笛卡尔加噪。")
 
-            if 'wrench_eef_left' in self.reset_data:
-                self.wrench_eef_left[:] = self.reset_data['wrench_eef_left'][:]
-                self.xwrench_eef_left[:] = self.reset_data['xwrench_eef_left'][:]
         else:
-            # arm_init = np.array([0., 0., 0., 0., 0., 0., 0.]) / 180 * m.pi
-            arm_init = np.array([90, -70, 70, 0., 80., 0., 0. ]) / 180 * m.pi
-
-            stack_pose_init = np.array([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107,])
+            arm_init = np.array([90, -70, 70, 0., 80., 0., 0. ]) / 180 * np.pi
+            stack_pose_init = np.array([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107])
 
             # 重置物理系统，带入值
             with self.physics.reset_context():
@@ -242,8 +310,15 @@ class PiBotEnv:
                 self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
                 self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
 
-                # 初始化控制标志
                 self.arm_control_flag = False
+
+                # 强制清零物理控制状态，避免残留动量
+                if hasattr(self, 'dxd'):
+                    self.dxd = np.zeros(6)
+                if hasattr(self, 'dxd_filtered'):
+                    self.dxd_filtered = np.zeros(6)
+                if hasattr(self, 'eef_dn_controller'):
+                    self.eef_dn_controller.x_c_dot = np.zeros(6)
 
             self.physics.step()
 
@@ -352,9 +427,29 @@ class PiBotEnv:
     def load_environment_state(self, load_path):
         if not os.path.exists(load_path):
             raise FileNotFoundError(f"找不到状态文件: {load_path}")
+            
+        load_path_str = str(load_path)
 
-        self.reset_data = np.load(load_path, allow_pickle=True)
+        if load_path_str.endswith('.pt'):
+            import torch  # 确保加载 torch 以读取 .pt 文件
+            self.is_state_pool = True
+            # 将张量加载到 CPU 内存中，方便后续转为 NumPy 数组
+            self.state_pool = torch.load(load_path, map_location='cpu')
+            self.pool_size = self.state_pool['qpos'].shape[0]
+            print(f"[*] 成功加载离线状态池 (.pt)，容量: {self.pool_size} 个环境快照。")
+            
+        elif load_path_str.endswith('.npz'):
+            self.is_state_pool = False
+            self.reset_data = np.load(load_path, allow_pickle=True)
+            # 如果是 npz，通常是一个 np array array(dict)，需要解包
+            if self.reset_data.ndim == 0:
+                self.reset_data = self.reset_data.item()
+            print(f"[*] 成功加载单状态文件 (.npz)。")
+            
+        else:
+            raise ValueError("不支持的文件格式，请使用 .pt 或 .npz 后缀的文件。")
 
+        # 兼容原有逻辑，加载后自动 reset 一次
         self.reset(if_reset_data=True)
 
     @property

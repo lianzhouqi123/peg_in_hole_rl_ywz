@@ -1,3 +1,12 @@
+import os, sys
+from pathlib import Path
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+RESULT_ROOT = PROJECT_ROOT / "result"
+LOG_ROOT = PROJECT_ROOT / "log"
+
 from developsuit.envs.pibot_base_env.pibotenv_left_warp import PiBotEnv
 from developsuit.utils.transform_utils_torch import *
 import matplotlib.pyplot as plt
@@ -86,7 +95,7 @@ def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
                 t2 = time.perf_counter()
 
             # ================= 模块 3：物理仿真 (Warp/MuJoCo) =================
-            my_env.step()
+            my_env.physics_step()
 
             if if_test_time:
                 torch.cuda.synchronize()

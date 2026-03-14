@@ -33,7 +33,8 @@ load_file_test = RESULT_ROOT / "warp_train_1" / "109"
 # load_file_test = RESULT_ROOT / "warp_train_1" / "201"
 load_epi_test = None
 # load_epi_test = 400
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
+# env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -77,11 +78,15 @@ config = {
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': False,
+    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
+    "noise_v_linear": 0.01,
+    "noise_v_angular": 0.05, # 初始化时，添加的速度噪音 
 }
+
 def main():
     # ================= 2. 实例化对象 =================
     # 初始化环境 (注意：请确保 Env 实例化符合你现在的封装，这里默认用你传参的方式)
-    env = Env(show_mode=show_mode)
+    env = Env(show_mode=show_mode, config=config)
 
     # 从 config 中读取维度，如果你想从 env 中直接读取，可以替换为 env.obs_dim 等
     config['obs_dim'] = env.obs_dim
@@ -189,6 +194,8 @@ def main():
             obs = env.get_observation()
             episode_reward = 0.0
             max_steps = env.step_max if hasattr(env, 'step_max') else config.get('num_steps', 500)
+
+            print(f"env.xpose: {env.xpose}, env.qvel: {env.arm_qvel}")
 
             print(f"\n--- 开始测试回合 {episode}/{test_episodes} ---")
 
