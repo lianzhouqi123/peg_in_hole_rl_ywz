@@ -76,7 +76,7 @@ def run_ppo_training(env, ppo, buffer, config):
         current_episode_reward = torch.zeros(num_envs, dtype=torch.float32, device=device)
         
         reset_counts = torch.zeros(4, dtype=torch.long, device=device)
-        best_success_rate = 0.0
+        best_avg_success_rate = 0.0
         success_rate_history = []
 
         epoch_done_rewards = []
