@@ -351,7 +351,59 @@ class PiBotEnv:
                 xw_tgt = torch.tensor(self.reset_data['xwrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                 self.xwrench_eef_left[:] = torch.where(mask_2d, xw_tgt, self.xwrench_eef_left)
         else:
-            raise ValueError("没有设置非导入模式，请导入 reset data 并设置 if_reset_data=True")
+            # raise ValueError("没有设置非导入模式，请导入 reset data 并设置 if_reset_data=True")
+            # 1. 定义初始张量并转换为弧度，直接建立在 GPU 上
+            arm_init = torch.tensor([90.0, -70.0, 70.0, 0.0, 80.0, 0.0, 0.0], dtype=torch.float32, device=device) * (torch.pi / 180.0)
+            stock_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107], dtype=torch.float32, device=device)
+
+            # 扩展为 Batch 维度以匹配 [num_envs, dof]
+            arm_init_batch = arm_init.unsqueeze(0).expand(self.num_envs, -1)
+            stock_pose_init_batch = stock_pose_init.unsqueeze(0).expand(self.num_envs, -1)
+
+            # 2. 覆盖位置 (qpos)
+            # 覆盖机械臂关节
+            self.qpos_torch[:, self.arm.joint_qpos_adrs] = torch.where(
+                mask_2d, arm_init_batch, self.qpos_torch[:, self.arm.joint_qpos_adrs]
+            )
+            # 覆盖物块 (stock)
+            self.qpos_torch[:, self.arm.stock_qpos_adrs] = torch.where(
+                mask_2d, stock_pose_init_batch, self.qpos_torch[:, self.arm.stock_qpos_adrs]
+            )
+            # 覆盖虎钳底座
+            self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(
+                mask_2d, self.vise_base_pos, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs]
+            )
+            # 覆盖虎钳开口
+            vise_open_2d = self.vise_open_dis.unsqueeze(-1)
+            self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(
+                mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs]
+            )
+            self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(
+                mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs]
+            )
+
+            # 3. 强制清零物理速度 (qvel) 和控制缓存，防止前一局的爆炸残留
+            self.qvel_torch[:] = torch.where(mask_2d, 0.0, self.qvel_torch)
+            
+            if not hasattr(self, 'ctrl_torch'): self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
+            self.ctrl_torch[:] = torch.where(mask_2d, 0.0, self.ctrl_torch)
+            
+            if not hasattr(self, 'qacc_warmstart_torch'): self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
+            self.qacc_warmstart_torch[:] = torch.where(mask_2d, 0.0, self.qacc_warmstart_torch)
+
+            # 同步使得修改对底层引擎生效
+            mjw.forward(self.mjw_model, self.mjw_data)
+
+            # 4. 清除控制器的内部滤波和积分状态 (极其关键，否则会有“幽灵力”)
+            self.zk_controller.omega = torch.where(env_mask, 0.0, self.zk_controller.omega)
+            self.zk_controller.T_touch_old = torch.where(env_mask, 0.0, self.zk_controller.T_touch_old)
+            self.zk_controller.flag_touch_current = torch.where(env_mask, False, self.zk_controller.flag_touch_current)
+            self.zk_controller.T_touch_filtered = torch.where(env_mask, 0.0, self.zk_controller.T_touch_filtered)
+            self.zk_controller.ddq_last = torch.where(env_mask, 0.0, self.zk_controller.ddq_last)
+
+            self.controller.integral[:] = torch.where(mask_2d, 0.0, self.controller.integral)
+            self.wrench_eef_left[:] = torch.where(mask_2d, 0.0, self.wrench_eef_left)
+            self.xwrench_eef_left[:] = torch.where(mask_2d, 0.0, self.xwrench_eef_left)
 
         self.render()
 
