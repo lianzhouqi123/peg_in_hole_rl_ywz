@@ -46,8 +46,9 @@ class CartesianAdmittanceController:
 # AdmittanceOptimizer 保持完全不变...
 
 class Env1(PiBotEnv):
-    def __init__(self, show_mode="no_show", timestep_control=0.01, step_max=500):
-        super(Env1, self).__init__(show_mode=show_mode, timestep_control=timestep_control)
+    def __init__(self, show_mode="no_show", timestep_control=0.01, step_max=500, config={}):
+        self.config=config
+        super(Env1, self).__init__(show_mode=show_mode, timestep_control=timestep_control, config=config)
         self.eef_dn_controller = CartesianAdmittanceController(dt=timestep_control)
 
         self.alpha = 0.1
