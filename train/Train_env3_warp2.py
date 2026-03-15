@@ -43,7 +43,6 @@ run_mode = "train"
 save_file = RESULT_ROOT / "warp_train_1" / "302"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4_large.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度

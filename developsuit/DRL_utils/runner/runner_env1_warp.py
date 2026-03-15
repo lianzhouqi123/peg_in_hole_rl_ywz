@@ -68,6 +68,9 @@ def run_ppo_training(env, ppo, buffer, config):
 
     # 全局日志列表
     reward_list = []
+    # best 模型判定要跨 episode 持续统计，不能在每轮训练开始时清零
+    best_avg_success_rate = 0.0
+    success_rate_history = []
 
     for episode in range(1, max_episodes + 1):
         ppo.prep_rollout()
@@ -76,8 +79,6 @@ def run_ppo_training(env, ppo, buffer, config):
         current_episode_reward = torch.zeros(num_envs, dtype=torch.float32, device=device)
         
         reset_counts = torch.zeros(4, dtype=torch.long, device=device)
-        best_avg_success_rate = 0.0
-        success_rate_history = []
 
         epoch_done_rewards = []
         epoch_done_success = []
