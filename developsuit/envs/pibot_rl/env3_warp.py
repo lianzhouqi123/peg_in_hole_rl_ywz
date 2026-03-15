@@ -126,33 +126,6 @@ class Env3Warp(PiBotEnv):
         self.eef_dn_controller.Dd = torch.where(mask_2d, default_Dd, self.eef_dn_controller.Dd)
 
         # ==========================================
-        # 【神级优化】：正向映射的动态速度加噪 (0 CPU 同步, 0 矩阵逆)
-        # ==========================================
-        # 直接使用 noise_v_angular 作为关节抖动幅度 (比如 0.05 rad/s)
-        # if self.noise_v_angular > 0.0:
-        #     # 1. 全量生成关节噪声 [2048, 6] (GPU 瞬间完成)
-        #     noise_dq = torch.empty((self.num_envs, 6), device=device).uniform_(-self.noise_v_angular, self.noise_v_angular)
-
-        #     # 2. 全量提取雅可比矩阵 [2048, 6, 6] 
-        #     jac = self.left_site_jac
-            
-        #     # 3. 正向乘法极速求出对应的笛卡尔噪声 dx = J @ dq
-        #     # 这一步完美保持了机械臂物理约束，绝对不会产生扯断关节的错误速度！
-        #     noise_dx = torch.bmm(jac, noise_dq.unsqueeze(-1)).squeeze(-1)
-
-        #     # 4. 欺骗小脑：同步更新控制器状态
-        #     self.dxd = torch.where(mask_2d, noise_dx, self.dxd)
-        #     self.dxd_filtered = torch.where(mask_2d, noise_dx, self.dxd_filtered)
-        #     self.eef_dn_controller.x_c_dot = torch.where(mask_2d, noise_dx, self.eef_dn_controller.x_c_dot)
-
-        #     # 5. 注入躯体：只修改前 6 个机械臂关节，避开夹爪
-        #     noise_qvel = torch.zeros((self.num_envs, self.mj_model.nv), device=device)
-        #     noise_qvel[:, self.arm.joint_left_dof_adrs] = noise_dq
-        #     self.qvel_torch[:] = torch.where(mask_2d, self.qvel_torch + noise_qvel, self.qvel_torch)
-
-        #     # 只需一次最终的 forward 使噪声生效
-        #     self.fast_forward()
-        # ==========================================
         # 【全量测试版】：笛卡尔空间精准加噪 (全局 DLS 解算 + 掩码覆盖)
         # ==========================================
         if self.noise_v_angular > 0.0 or self.noise_v_linear > 0.0:

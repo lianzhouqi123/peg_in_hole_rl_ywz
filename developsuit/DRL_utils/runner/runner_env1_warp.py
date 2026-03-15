@@ -80,9 +80,12 @@ def run_ppo_training(env, ppo, buffer, config):
         
         reset_counts = torch.zeros(4, dtype=torch.long, device=device)
 
-        epoch_done_rewards = []
-        epoch_done_success = []
-        epoch_done_pos_err = []
+        # ==========================================
+        # 🌟 修复：在 step 循环外，初始化纯 GPU 统计张量
+        # ==========================================
+        epoch_done_reward_sum = torch.tensor(0.0, device=device)
+        epoch_done_pos_err_sum = torch.tensor(0.0, device=device)
+        epoch_done_count = torch.tensor(0, dtype=torch.long, device=device)
 
         for step in range(num_steps):
             real_action_t, log_prob_t, z_t = ppo.get_actions(obs)
@@ -101,19 +104,23 @@ def run_ppo_training(env, ppo, buffer, config):
             if done.any():
                 timeout_mask = done & ~info['is_success'] & ~info['ik_fail'] & ~info['drop_fail']
 
-                reset_counts[0] += info['is_success'][done].sum()
-                reset_counts[1] += info['ik_fail'][done].sum()
-                reset_counts[2] += info['drop_fail'][done].sum()
-                reset_counts[3] += timeout_mask[done].sum()
+                # 1. 记录死因 (直接使用 sum，保持在 GPU 上)
+                reset_counts[0] += info['is_success'].sum()
+                reset_counts[1] += info['ik_fail'].sum()
+                reset_counts[2] += info['drop_fail'].sum()
+                reset_counts[3] += timeout_mask.sum()
 
-                # 收集总分与关键指标
-                epoch_done_rewards.extend(current_episode_reward[done].cpu().tolist())
-                epoch_done_success.extend(info['is_success'][done].cpu().tolist())
+                # 2. 🌟 核心提速：在 GPU 上累加奖励和误差，坚决不用 .cpu().tolist()！
+                epoch_done_reward_sum += current_episode_reward[done].sum()
                 if 'pos_err' in info:
-                    epoch_done_pos_err.extend(info['pos_err'][done].detach().cpu().tolist())
+                    valid_err = torch.nan_to_num(info['pos_err'][done], nan=0.0)
+                    epoch_done_pos_err_sum += valid_err.sum()
+                
+                epoch_done_count += done.sum()
 
-                # 清零
-                current_episode_reward[done] = 0.0
+                # 3. 清零与环境重置
+                # 使用 torch.where 消除对特定索引的同步
+                current_episode_reward = torch.where(done, 0.0, current_episode_reward)
                 reward_scal.reset(done)
 
                 env.reset(if_reset_data=True, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=done)
@@ -121,13 +128,17 @@ def run_ppo_training(env, ppo, buffer, config):
 
             obs = next_obs
 
-        # 计算并存储 Epoch 均值
-        if len(epoch_done_rewards) > 0:
-            reward_list.append(float(np.mean(epoch_done_rewards)))
+        # ==========================================
+        # 🌟 256 步大循环结束，终于可以做唯一的一次 CPU 同步了！
+        # ==========================================
+        count_val = epoch_done_count.item()
+        if count_val > 0:
+            avg_reward = (epoch_done_reward_sum / count_val).item()
+            avg_pos_err = (epoch_done_pos_err_sum / count_val).item()
+            reward_list.append(avg_reward)
         else:
             reward_list.append(reward_list[-1] if len(reward_list) > 0 else 0.0)
-
-        avg_pos_err = float(np.mean(epoch_done_pos_err)) if len(epoch_done_pos_err) > 0 else float('nan')
+            avg_pos_err = float('nan')
 
         # GAE 与 更新
         next_value_t = ppo.get_values(obs)
