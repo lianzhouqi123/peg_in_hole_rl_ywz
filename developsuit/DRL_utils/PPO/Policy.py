@@ -16,7 +16,7 @@ def update_linear_schedule(optimizer, epoch, total_num_epochs, initial_lr, min_l
 
 
 class PPO:
-    def __init__(self, actor, critic, actor_lr, critic_lr, ppo_epoch, mini_batch_size, device="cpu", seed=None):
+    def __init__(self, actor, critic, actor_lr, critic_lr, ppo_epoch, mini_batch_size, entropy_coef=1e-3, target_kl=0.015, device="cpu", seed=None):
         self.device = device
         self.actor_lr = actor_lr
         self.critic_lr = critic_lr
@@ -32,7 +32,8 @@ class PPO:
         self.mini_batch_size = mini_batch_size
         self.clip_param = 0.2
         self.num_mini_batch = 1
-        self.entropy_coef = 1e-3
+        self.entropy_coef = entropy_coef
+        self.target_kl = target_kl
         self.max_grad_norm = 10
 
         self.v_loss_epoch = torch.zeros(1, device=self.device)
@@ -44,31 +45,45 @@ class PPO:
     def lr_decay(self, episode, episodes, min_lr=0.0):
         update_linear_schedule(self.actor_optimizer, episode, episodes, self.actor_lr, min_lr)
         update_linear_schedule(self.critic_optimizer, episode, episodes, self.critic_lr, min_lr)
+    
+    # ==========================================
+    # 🌟 内部核心函数：被 CUDA Graph 完全接管，极致加速
+    # ==========================================
+    @torch.compile()
+    def _compiled_get_actions_core(self, obs, deterministic):
+        with torch.no_grad():
+            return self.actor(obs, deterministic)
 
+    @torch.compile()
+    def _compiled_get_values_core(self, critic_obs):
+        with torch.no_grad():
+            return self.critic(critic_obs)
+
+    # ==========================================
+    # 🌟 外部公共接口：不要加装饰器！负责安全的数据搬运
+    # ==========================================
     def get_actions(self, obs, deterministic=False):
         """
         与环境交互时调用。
-        输入：obs (默认已经在 device 上的 Tensor)
-        输出：real_actions, action_log_probs, z (全部为 device 上的 Tensor)
         """
         if obs.dim() == 1:
             obs = obs.unsqueeze(0)
 
-        with torch.no_grad():
-            real_actions, action_log_probs, z = self.actor(obs, deterministic)
+        # 1. 极速获取张量（此时它们还在危险的静态显存池里）
+        raw_actions, raw_log_probs, raw_z = self._compiled_get_actions_core(obs, deterministic)
 
-        # 纯 Tensor 流，不再调用 .cpu().numpy()
-        return real_actions, action_log_probs, z
+        # 2. 🌟 【金蝉脱壳】：在编译区之外进行 clone，把数据安全地搬到动态显存中！
+        return raw_actions.clone(), raw_log_probs.clone(), raw_z.clone()
 
     def get_values(self, critic_obs):
         """
         获取状态价值。
-        输入：critic_obs (默认已经在 device 上的 Tensor)
-        输出：values (device 上的 Tensor)
         """
-        with torch.no_grad():
-            values = self.critic(critic_obs)
-        return values
+        # 1. 极速获取价值
+        raw_values = self._compiled_get_values_core(critic_obs)
+        
+        # 2. 🌟 编译区外克隆
+        return raw_values.clone()
 
     def evaluate_actions(self, obs, z):
         """
@@ -89,7 +104,16 @@ class PPO:
 
         action_log_probs, dist_entropy = self.evaluate_actions(obs_b, z_b)
 
-        imp_weights = torch.exp(action_log_probs - old_action_log_probs_b)
+        # 1. 算出 log_ratio 并转换为重要性权重
+        log_ratio = action_log_probs - old_action_log_probs_b
+        imp_weights = torch.exp(log_ratio)
+
+        # ==========================================
+        # 【新增】：计算近似 KL 散度 (无梯度上下文)
+        # ==========================================
+        with torch.no_grad():
+            approx_kl = torch.mean((imp_weights - 1) - log_ratio)
+
         surr1 = imp_weights * adv_targ
         surr2 = torch.clamp(imp_weights, 1.0 - self.clip_param, 1.0 + self.clip_param) * adv_targ
         policy_loss = -torch.min(surr1, surr2).mean() - dist_entropy * self.entropy_coef
@@ -107,10 +131,10 @@ class PPO:
         nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
         self.critic_optimizer.step()
 
-        # 【极致优化】：不要用 .item()！只使用 detach 阻断梯度回传，将数值保留在 GPU 上
-        return value_loss.detach(), policy_loss.detach()
+        # 【极致优化】：返回时多带上一个 KL 散度张量，保持在 GPU 上
+        return value_loss.detach(), policy_loss.detach(), approx_kl.detach()
 
-    def train(self, buffer):
+    def train(self, buffer): # 设定工业标准的早停阈值 0.015
         # 初始化记录张量在 GPU 上
         self.v_loss_epoch.zero_()
         self.p_loss_epoch.zero_()
@@ -120,16 +144,33 @@ class PPO:
         total_samples = buffer.step * buffer.num_envs
         actual_num_mini_batch = total_samples // self.mini_batch_size
 
-        for _ in range(self.ppo_epoch):
+        early_stop = False # 早停标志
+
+        for epoch in range(self.ppo_epoch):
+            # 如果内层循环触发了早停，外层 epoch 循环也立刻终止
+            if early_stop:
+                break
+
             data_generator = buffer.mpl_generator(actual_num_mini_batch, self.mini_batch_size)
 
             for sample in data_generator:
-                value_loss, policy_loss = self.ppo_update(sample)
+                value_loss, policy_loss, approx_kl = self.ppo_update(sample)
+
+                # ==========================================
+                # 【终极防塌补丁】：Target KL 拦截机制
+                # ==========================================
+                # 只有在这里进行极微小的 .item() 取值以触发控制流
+                if approx_kl.item() > self.target_kl:
+                    print(f"⚠️ [Epoch {epoch}] 触发 KL 早停 (KL: {approx_kl.item():.4f} > {self.target_kl})，立刻中止更新以保护网络！")
+                    early_stop = True
+                    break # 跳出当前的 mini_batch 更新循环
+
                 self.v_loss_epoch += value_loss
                 self.p_loss_epoch += policy_loss
                 count += 1
 
         # 【极致优化】：几百次网络反向传播完毕后，只在最后返回时做仅有的一次 CPU 同步！
+        # 注意：如果第一波更新就触发了早停，count 可能为 0，你原本的兜底逻辑写得非常好。
         avg_v_loss = (self.v_loss_epoch / count).item() if count > 0 else 0.0
         avg_p_loss = (self.p_loss_epoch / count).item() if count > 0 else 0.0
 

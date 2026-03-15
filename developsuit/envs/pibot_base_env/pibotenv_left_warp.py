@@ -197,6 +197,7 @@ class PiBotEnv:
 
         # 🚀 [新增 2]: 为 Warp 的物理引擎准备 CUDA Graph
         self._mjw_graph = None
+        self._mjw_forward_graph = None
         self.ik_batch_idx = torch.arange(self.num_envs, device=device)
 
         self.vise_open_dis = torch.empty(self.num_envs, dtype=torch.float32, device=device)
@@ -204,6 +205,20 @@ class PiBotEnv:
         self.vise_base_pos = torch.zeros((self.num_envs, 2), dtype=torch.float32, device=device)
         self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
         self.vise_base_pos_range = torch.tensor(self.vise_base_pos_range, dtype=torch.float32, device=device)
+
+        # 将你的 IK 函数编译为极致优化的 CUDA Graph 和融合 Kernel
+        self.ikine_analytical_left_torch = torch.compile(self.ikine_analytical_left_torch)
+        self.get_reward = torch.compile(self.get_reward)
+        self._get_single_frame = torch.compile(self._get_single_frame)
+
+    def fast_forward(self):
+        """利用 Warp 原生 CUDA Graph 彻底消除 mjw.forward 的 CPU 发射开销"""
+        if self._mjw_forward_graph is None:
+            wp.capture_begin()
+            mjw.forward(self.mjw_model, self.mjw_data)
+            self._mjw_forward_graph = wp.capture_end()
+            
+        wp.capture_launch(self._mjw_forward_graph)
 
     def render(self):
         if self.show_mode == "show":
@@ -237,12 +252,10 @@ class PiBotEnv:
             self._step_start = time.time()
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
-        """
-        底层物理基类的重置 (仅负责物理状态、关节系、底层控制器清零，不涉及 RL 加噪)
-        """
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
+        # 扩充为 2D 掩码，全称无 CPU 介入，保持在 GPU 上极速广播
         mask_2d = env_mask.unsqueeze(-1)
 
         # ==========================================
@@ -252,13 +265,13 @@ class PiBotEnv:
             rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
             self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
         else:
-            rand_vise = torch.ones(self.num_envs, dtype=torch.float32, device=device) * 0.0005
-            self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
+            self.vise_open_dis = torch.where(env_mask, 0.0005, self.vise_open_dis)
 
         if if_vise_base_rdm:
-            self.rand_base[:, 0].uniform_(self.vise_base_pos_range[0][0], self.vise_base_pos_range[0][1])
-            self.rand_base[:, 1].uniform_(self.vise_base_pos_range[1][0], self.vise_base_pos_range[1][1])
-            self.vise_base_pos = torch.where(mask_2d, self.rand_base, self.vise_base_pos)
+            rand_base = torch.empty((self.num_envs, 2), dtype=torch.float32, device=device)
+            rand_base[:, 0].uniform_(self.vise_base_pos_range[0][0], self.vise_base_pos_range[0][1])
+            rand_base[:, 1].uniform_(self.vise_base_pos_range[1][0], self.vise_base_pos_range[1][1])
+            self.vise_base_pos = torch.where(mask_2d, rand_base, self.vise_base_pos)
         else:
             self.vise_base_pos = torch.where(mask_2d, 0.0, self.vise_base_pos)
 
@@ -267,7 +280,7 @@ class PiBotEnv:
         # ==========================================
         if if_reset_data:
             if hasattr(self, 'is_state_pool') and self.is_state_pool:
-                # 分支 A：.pt 状态池
+                # 分支 A：.pt 状态池 (极速抽样并用 where 覆盖)
                 sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
 
                 self.qpos_torch[:] = torch.where(mask_2d, self.state_pool['qpos'][sampled_idx], self.qpos_torch)
@@ -289,25 +302,24 @@ class PiBotEnv:
                 self.zk_controller.ddq_last = torch.where(env_mask, self.state_pool['zk_ddq_last'][sampled_idx], self.zk_controller.ddq_last)
 
             elif hasattr(self, 'reset_data') and self.reset_data is not None:
-                # 分支 B：.npz 单状态
+                # 分支 B：.npz 单状态 (利用广播机制批量赋值)
                 nq, nv = self.mj_model.nq, self.mj_model.nv
                 state_bytes = self.reset_data['state_bytes']
 
                 qpos_tgt = torch.tensor(state_bytes[0:nq], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                 self.qpos_torch[:] = torch.where(mask_2d, qpos_tgt, self.qpos_torch)
-
+                
                 qvel_tgt = torch.tensor(state_bytes[nq:nq + nv], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                 self.qvel_torch[:] = torch.where(mask_2d, qvel_tgt, self.qvel_torch)
 
-                vise_open_2d = self.vise_open_dis.unsqueeze(-1)
-                self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
-                self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
+                vise_open_exp = self.vise_open_dis.unsqueeze(-1)
+                self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
+                self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
                 self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(mask_2d, self.vise_base_pos, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs])
 
                 if 'physics_ctrl' in self.reset_data:
                     ctrl_tgt = torch.tensor(self.reset_data['physics_ctrl'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                     self.ctrl_torch[:] = torch.where(mask_2d, ctrl_tgt, self.ctrl_torch)
-
                 if 'qacc_warmstart' in self.reset_data:
                     qacc_tgt = torch.tensor(self.reset_data['qacc_warmstart'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                     self.qacc_warmstart_torch[:] = torch.where(mask_2d, qacc_tgt, self.qacc_warmstart_torch)
@@ -322,7 +334,6 @@ class PiBotEnv:
                 if 'arm_integral' in self.reset_data:
                     integ_tgt = torch.tensor(self.reset_data['arm_integral'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                     self.controller.integral[:] = torch.where(mask_2d, integ_tgt, self.controller.integral)
-
                 if 'wrench_eef_left' in self.reset_data:
                     w_tgt = torch.tensor(self.reset_data['wrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                     self.wrench_eef_left[:] = torch.where(mask_2d, w_tgt, self.wrench_eef_left)
@@ -330,9 +341,6 @@ class PiBotEnv:
                     self.xwrench_eef_left[:] = torch.where(mask_2d, xw_tgt, self.xwrench_eef_left)
             else:
                 raise ValueError("未加载任何数据！请确保调用过 load_environment_state")
-
-            # 在这里仅作底层的第一次状态同步
-            mjw.forward(self.mjw_model, self.mjw_data)
 
         else:
             # 分支 C：非导入模式（纯净硬编码初始化）
@@ -346,9 +354,9 @@ class PiBotEnv:
             self.qpos_torch[:, self.arm.stock_qpos_adrs] = torch.where(mask_2d, stock_pose_init_batch, self.qpos_torch[:, self.arm.stock_qpos_adrs])
             self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(mask_2d, self.vise_base_pos, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs])
             
-            vise_open_2d = self.vise_open_dis.unsqueeze(-1)
-            self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
-            self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_2d, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
+            vise_open_exp = self.vise_open_dis.unsqueeze(-1)
+            self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
+            self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
 
             self.qvel_torch[:] = torch.where(mask_2d, 0.0, self.qvel_torch)
             
@@ -357,8 +365,6 @@ class PiBotEnv:
             
             if not hasattr(self, 'qacc_warmstart_torch'): self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
             self.qacc_warmstart_torch[:] = torch.where(mask_2d, 0.0, self.qacc_warmstart_torch)
-
-            mjw.forward(self.mjw_model, self.mjw_data)
 
             self.zk_controller.omega = torch.where(env_mask, 0.0, self.zk_controller.omega)
             self.zk_controller.T_touch_old = torch.where(env_mask, 0.0, self.zk_controller.T_touch_old)
@@ -370,7 +376,8 @@ class PiBotEnv:
             self.wrench_eef_left[:] = torch.where(mask_2d, 0.0, self.wrench_eef_left)
             self.xwrench_eef_left[:] = torch.where(mask_2d, 0.0, self.xwrench_eef_left)
 
-        self.render()
+        # 🚨【核心修改】：完全删除了 mjw.forward，交由子类统一处理！
+        self.fast_forward()
 
     def ctrl(self, joints):
         # joint [num_envs, num_joints]

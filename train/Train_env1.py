@@ -34,7 +34,7 @@ load_file_test = RESULT_ROOT / "warp_train_1" / "109"
 load_epi_test = None
 # load_epi_test = 400
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
