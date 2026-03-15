@@ -37,9 +37,9 @@ from developsuit.DRL_utils.PPO.Policy import PPO
 TOTAL_TEST_EPISODES = 2048  # 测试总轮数
 NUM_ENVS = 2048             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_1" / "301"
+load_file_test = RESULT_ROOT / "warp_train_1" / "303"  # 记得改环境编号
 load_name = None
-# load_name = "_best"  # 加载哪个模型？可以是 "_best", "_1000", 或者 None (默认 actor.pth)
+load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -135,15 +135,20 @@ def main():
             # 统计这些结束的环境中，有多少是成功的
             just_success = info['is_success'][done_mask].sum().item()
 
-            # 累加到总成绩单 (防止超过测试总数，做个截断)
+            # 累加到总成绩单 (防止超过测试总数，做个严格截断)
             valid_new_episodes = min(just_finished, TOTAL_TEST_EPISODES - completed_episodes)
             
-            # 假设成功是均匀分布的，按比例截取成功数 (通常直接加就行，误差可忽略)
+            # 【修复】：如果发生截断，等比例缩减成功数，防止超过 100%
+            if just_finished > valid_new_episodes:
+                valid_successes = int(round(just_success * (valid_new_episodes / just_finished)))
+            else:
+                valid_successes = just_success
+
             completed_episodes += valid_new_episodes
-            total_successes += just_success
+            total_successes += valid_successes
 
             current_sr = (total_successes / completed_episodes) * 100
-            print(f"[{completed_episodes:04d}/{TOTAL_TEST_EPISODES}] 局已测完 | 新增成功: {just_success}/{just_finished} | 当前成功率: {current_sr:.2f}%")
+            print(f"[{completed_episodes:04d}/{TOTAL_TEST_EPISODES}] 局已测完 | 新增成功: {valid_successes}/{valid_new_episodes} | 当前成功率: {current_sr:.2f}%")
 
             if completed_episodes >= TOTAL_TEST_EPISODES:
                 break

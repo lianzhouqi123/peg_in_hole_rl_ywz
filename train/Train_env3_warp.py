@@ -77,10 +77,10 @@ config = {
     'gae_lambda': 0.95,
     'min_lr': 1e-5,
     'entropy_coef': 1e-3,
-    'target_kl': 0.02,
+    'target_kl': 0.025,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 1000,
+    'max_episodes': 500,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,

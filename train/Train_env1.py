@@ -29,12 +29,12 @@ run_mode = "test"
 
 # 路径设置
 save_file = RESULT_ROOT / "1" / "102"
-load_file_test = RESULT_ROOT / "warp_train_1" / "109"
+load_file_test = RESULT_ROOT / "warp_train_1" / "303"
 # load_file_test = RESULT_ROOT / "warp_train_1" / "201"
-load_epi_test = None
-# load_epi_test = 400
+load_name = None
+load_name = "_best"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -77,7 +77,7 @@ config = {
     'env_load_path': env_load_path,
 
     'if_vise_open_rdm': False,
-    'if_vise_base_rdm': False,
+    'if_vise_base_rdm': True,
     'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音 
@@ -175,14 +175,10 @@ def main():
     elif run_mode == "test":
         print(f"========== 开始测试模式 (设备: {device}) ==========")
         try:
-            if load_epi_test is None:
-                policy.load_net(load_file_test)
-                print(f"成功加载测试模型，路径: {load_file_test}")
-            else:
-                policy.load_net(load_file_test, name=f"_{load_epi_test}")
-                print(f"成功加载测试模型，路径: {load_file_test}, epi={load_epi_test}")
+            policy.load_net(load_file_test, name=load_name)
+            print(f"✅ 成功加载测试模型: {load_file_test}/actor{load_name if load_name else ''}.pth")
         except Exception as e:
-            print(f"加载模型失败...\n错误信息: {e}")
+            print(f"❌ 加载模型失败: {e}")
             return
 
         test_episodes = 10
