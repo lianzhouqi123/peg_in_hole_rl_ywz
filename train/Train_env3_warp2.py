@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "302"
+save_file = RESULT_ROOT / "warp_train_1" / "304"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4_large.pt"
@@ -62,24 +62,25 @@ config = {
     'action_max': None,
     'hidden_dim': 256,
 
-    # 【核心调优】：单轮步数缩短为 128 或 256。
-    # 这样网络每经过 128 步物理仿真就能学到一次经验，而不是憋 500 步。
-    'num_steps': 64,
+    # 【微调】：覆盖 1/4 的完整轨迹，更有利于建立长期因果关系
+    'num_steps': 256, 
     'step_max': 500,
 
-    # Buffer 总数据量现在是 256 * 128 = 32768
-    'ppo_epoch': 3,
-    'mini_batch_size': 16384,  # 每批处理 2048 条数据，共更新 16*5=80 次
+    # Buffer 总量: 2048 * 128 = 262,144
+    'ppo_epoch': 4, # 稍微多压榨一下这庞大的数据
+    'mini_batch_size': 32768,  # 262144 / 32768 = 8 个 batch，共更新 8*4=32 次
 
     # 学习率保持平稳
     'actor_lr': 1e-4,
     'critic_lr': 3e-4,
     'gamma': 0.99,
     'gae_lambda': 0.95,
-    'min_lr': 0.0,
+    'min_lr': 1e-5,
+    'entropy_coef': 1e-3,
+    'target_kl': 0.02,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 5000,
+    'max_episodes': 1000,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -131,6 +132,8 @@ def main():
         critic_lr=config['critic_lr'],
         ppo_epoch=config['ppo_epoch'],
         mini_batch_size=config['mini_batch_size'],
+        entropy_coef=config['entropy_coef'],
+        target_kl=config['target_kl'],
         device=device
     )
 
