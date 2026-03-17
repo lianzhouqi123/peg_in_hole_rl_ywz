@@ -24,16 +24,20 @@ if_test_time = False
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
+total_envs = 100000
+batch_size = 10000
 
 # 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, 最大圆锥倾角(rad)]
 pos_rdm_range = torch.tensor([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [5 /180 * np.pi, 0]], device=device)
 config = {
-    # 'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02], [-5 /180 * np.pi, 5 /180 * np.pi]]),
-    'vise_base_pos_range': np.array([[-0.0, 0.0], [-0.0, 0.0], [-0 /180 * np.pi, 0 /180 * np.pi]]),
+    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02], [-5 /180 * np.pi, 5 /180 * np.pi]]),
+    'stock_pose_init_range': np.array([[-0.005, 0.005], [-0.005, 0.005], [-3 /180 * np.pi, 3 /180 * np.pi]]),
+    # 'vise_base_pos_range': np.array([[-0.0, 0.0], [-0.0, 0.0], [-0 /180 * np.pi, 0 /180 * np.pi]]),
+    # 'stock_pose_init_range': np.array([[-0.0, 0.0], [-0.0, 0.0], [-0 /180 * np.pi, 0 /180 * np.pi]]),
 }
 
-def generate_state_pool(total_envs, batch_size, timestep_control=0.01):
+def generate_state_pool(timestep_control=0.01):
     """
     分批次生成高动态离线状态池，防止显存溢出
     """
@@ -57,7 +61,7 @@ def generate_state_pool(total_envs, batch_size, timestep_control=0.01):
 
         # 开启虎钳基座随机化 (if_vise_base_rdm=True)
         # 这保证了在这个批次里，current_batch_envs 个虎钳的位置都不一样！
-        my_env.reset(if_vise_base_rdm=False)
+        my_env.reset(if_vise_base_rdm=True)
 
         target_q = my_env.arm_qpos[:, 0:7].clone()
         target_x = my_env.xpose_left.clone()
@@ -202,4 +206,4 @@ def generate_state_pool(total_envs, batch_size, timestep_control=0.01):
 if __name__ == "__main__":
     # 比如你的 GPU 一次最多跑 2500 个环境，但你需要 10000 个池子容量
     # 这个脚本会自动跑 4 次 2500，然后把结果无缝拼装成一个 10000 的大池子！
-    generate_state_pool(total_envs=10000, batch_size=2000, timestep_control=0.01)
+    generate_state_pool()

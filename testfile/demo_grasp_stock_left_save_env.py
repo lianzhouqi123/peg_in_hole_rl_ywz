@@ -28,8 +28,8 @@ if_load_env = False
 
 pos_rdm_range = np.array([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [5 /180 * np.pi, 0]])
 config = {
-    # 'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02], [-5 /180 * np.pi, 5 /180 * np.pi]]),
-    'vise_base_pos_range': np.array([[-0.0, 0.0], [-0.0, 0.0], [-0 /180 * np.pi, 0 /180 * np.pi]]),
+    'vise_base_pos_range': np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 /180 * np.pi, 5 /180 * np.pi]]),
+    # 'vise_base_pos_range': np.array([[-0.0, 0.0], [-0.0, 0.0], [-0 /180 * np.pi, 0 /180 * np.pi]]),
 }
 
 def grasp_stock():

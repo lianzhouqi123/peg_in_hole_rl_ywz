@@ -40,10 +40,10 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "403"
+save_file = RESULT_ROOT / "warp_train_1" / "404"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -80,14 +80,14 @@ config = {
     'target_kl': 0.02,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 400,
+    'max_episodes': 1000,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': True,
-    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02], [-5 /180 * np.pi, 5 /180 * np.pi]]),
+    'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
     'obs_noise_range': 0.01,  # 注入正负 10 毫米的最大视觉标定误差
