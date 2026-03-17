@@ -40,10 +40,10 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "402"
+save_file = RESULT_ROOT / "warp_train_1" / "405"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -68,7 +68,7 @@ config = {
 
     # Buffer 总量: 2048 * 128 = 262,144
     'ppo_epoch': 4, # 稍微多压榨一下这庞大的数据
-    'mini_batch_size': 32768,  # 262144 / 32768 = 8 个 batch，共更新 8*4=32 次
+    'mini_batch_size': 65536,  # 262144 / 32768 = 8 个 batch，共更新 8*4=32 次
 
     # 学习率保持平稳
     'actor_lr': 1e-4,
@@ -84,13 +84,21 @@ config = {
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
+    
+    'sensor_alpha': 0.45,
+    'ctrl_alpha': 0.12,
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': True,
-    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
+    'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
-    'obs_noise_range': 0.005,  # 注入正负 5 毫米的视觉标定误差
+
+    'obs_noise_range': 0.005,  # 注入正负 2 毫米的最大视觉标定误差
+    'camera_jitter_pos': 0.0005,  # 每步都施加
+    'obs_ori_noise_range': 0.05,
+    'camera_jitter_ori': 0.005,
+
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
     'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
     'max_delay_steps': 3,
