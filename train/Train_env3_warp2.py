@@ -28,7 +28,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_rl.env3_warp import Env3Warp as Env
+from developsuit.envs.pibot_rl.env3_warp2 import Env3Warp2 as Env
 from developsuit.DRL_utils.NN.nn1 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer2 import PPOBufferWarp
@@ -40,10 +40,9 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "304"
+save_file = RESULT_ROOT / "warp_train_1" / "311"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
-# env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4_large.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -87,9 +86,18 @@ config = {
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': True,
-    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
+    'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
+
+    'obs_noise_range': 0.005,  # 注入正负 10 毫米的最大视觉标定误差
+    'camera_jitter_pos': 0.0005,  # 每步都施加
+    'obs_ori_noise_range': 0.03,
+    'camera_jitter_ori': 0.003,
+
+    'wrench_noise_std': np.array([0., 0., 0., 0.0, 0.0, 0.0]),
+    'wrench_drift_range': np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    'max_delay_steps': 0,
 }
 
 

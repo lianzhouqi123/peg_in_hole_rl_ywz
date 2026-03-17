@@ -32,11 +32,11 @@ run_mode = "train"
 run_mode = "test"
 
 # 路径设置
-load_file_test = RESULT_ROOT / "warp_train_1" / "402"
+load_file_test = RESULT_ROOT / "warp_train_1" / "404"
 load_name = None
-load_name = "_best"
+# load_name = "_best"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
