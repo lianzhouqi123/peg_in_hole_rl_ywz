@@ -205,6 +205,20 @@ class PiBotEnv:
         self.vise_base_pos = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
         self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01], [0, 0]]))
         self.vise_base_pos_range = torch.tensor(self.vise_base_pos_range, dtype=torch.float32, device=device)
+        self.stock_pose_init_default = torch.tensor(
+            [0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107],
+            dtype=torch.float32,
+            device=device,
+        )
+        self.stock_pose_init_range = self.config.get(
+            "stock_pose_init_range",
+            np.array([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]),
+        )
+        self.stock_pose_init_range = torch.tensor(
+            self.stock_pose_init_range,
+            dtype=torch.float32,
+            device=device,
+        )
 
         # 将你的 IK 函数编译为极致优化的 CUDA Graph 和融合 Kernel
         self.ikine_analytical_left_torch = torch.compile(self.ikine_analytical_left_torch)
@@ -266,13 +280,17 @@ class PiBotEnv:
             self.vise_open_dis = torch.where(env_mask, 0.0005, self.vise_open_dis)
 
         if if_vise_base_rdm:
-            rand_base = torch.empty((self.num_envs, 3), dtype=torch.float32, device=device)
+            rand_base = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
             rand_base[:, 0].uniform_(self.vise_base_pos_range[0][0], self.vise_base_pos_range[0][1])
             rand_base[:, 1].uniform_(self.vise_base_pos_range[1][0], self.vise_base_pos_range[1][1])
-            rand_base[:, 1].uniform_(self.vise_base_pos_range[2][0], self.vise_base_pos_range[2][1])
+            # 第三个自由度是 vise_qz_joint；必须单独赋值，不能残留未初始化显存
+            rand_base[:, 2].uniform_(self.vise_base_pos_range[2][0], self.vise_base_pos_range[2][1])
             self.vise_base_pos = torch.where(mask_2d, rand_base, self.vise_base_pos)
         else:
             self.vise_base_pos = torch.where(mask_2d, 0.0, self.vise_base_pos)
+
+        # 在 if_reset_data=True 的情况下，将这里新生成的随机量作为对读入状态的附加偏移
+        vise_base_offset = self.vise_base_pos.clone()
 
         # ==========================================
         # 物理状态重置与覆盖
@@ -288,7 +306,14 @@ class PiBotEnv:
                 self.qacc_warmstart_torch[:] = torch.where(mask_2d, self.state_pool['qacc_warmstart'][sampled_idx], self.qacc_warmstart_torch)
 
                 self.vise_open_dis = torch.where(env_mask, self.state_pool['vise_open_dis'][sampled_idx], self.vise_open_dis)
-                self.vise_base_pos = torch.where(mask_2d, self.state_pool['vise_base_pos'][sampled_idx], self.vise_base_pos)
+                loaded_vise_base_pos = self.state_pool['vise_base_pos'][sampled_idx]
+                vise_base_pos_tgt = loaded_vise_base_pos + vise_base_offset
+                self.vise_base_pos = torch.where(mask_2d, vise_base_pos_tgt, self.vise_base_pos)
+                self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(
+                    mask_2d,
+                    vise_base_pos_tgt,
+                    self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs],
+                )
 
                 self.controller.integral[:] = torch.where(mask_2d, self.state_pool['arm_integral'][sampled_idx], self.controller.integral)
                 self.wrench_eef_left[:] = torch.where(mask_2d, self.state_pool['wrench_eef_left'][sampled_idx], self.wrench_eef_left)
@@ -312,9 +337,12 @@ class PiBotEnv:
                 self.qvel_torch[:] = torch.where(mask_2d, qvel_tgt, self.qvel_torch)
 
                 vise_open_exp = self.vise_open_dis.unsqueeze(-1)
+                loaded_vise_base_pos = qpos_tgt[:, self.arm.joint_vise_base_qpos_adrs]
+                vise_base_pos_tgt = loaded_vise_base_pos + vise_base_offset
+                self.vise_base_pos = torch.where(mask_2d, vise_base_pos_tgt, self.vise_base_pos)
                 self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
                 self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
-                self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(mask_2d, self.vise_base_pos, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs])
+                self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs] = torch.where(mask_2d, vise_base_pos_tgt, self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs])
 
                 if 'physics_ctrl' in self.reset_data:
                     ctrl_tgt = torch.tensor(self.reset_data['physics_ctrl'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
@@ -346,10 +374,35 @@ class PiBotEnv:
             mjw.reset_data(self.mjw_model, self.mjw_data, reset=env_mask_wp)
             # 分支 C：非导入模式（纯净硬编码初始化）
             arm_init = torch.tensor([90.0, -70.0, 70.0, 0.0, 80.0, 0.0, 0.0], dtype=torch.float32, device=device) * (torch.pi / 180.0)
-            stock_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107], dtype=torch.float32, device=device)
 
             arm_init_batch = arm_init.unsqueeze(0).expand(self.num_envs, -1)
-            stock_pose_init_batch = stock_pose_init.unsqueeze(0).expand(self.num_envs, -1)
+            stock_pose_init_batch = self.stock_pose_init_default.unsqueeze(0).expand(self.num_envs, -1).clone()
+
+            rand_stock = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
+            rand_stock[:, 0].uniform_(self.stock_pose_init_range[0][0], self.stock_pose_init_range[0][1])
+            rand_stock[:, 1].uniform_(self.stock_pose_init_range[1][0], self.stock_pose_init_range[1][1])
+            rand_stock[:, 2].uniform_(self.stock_pose_init_range[2][0], self.stock_pose_init_range[2][1])
+
+            stock_pose_init_batch[:, 0] += rand_stock[:, 0]
+            stock_pose_init_batch[:, 1] += rand_stock[:, 1]
+
+            yaw_rotvec = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
+            yaw_rotvec[:, 2] = rand_stock[:, 2]
+            yaw_quat = axisangle2quat(yaw_rotvec)
+
+            q_base = self.stock_pose_init_default[3:7].unsqueeze(0).expand(self.num_envs, -1)
+            nw, nx, ny, nz = yaw_quat[:, 0], yaw_quat[:, 1], yaw_quat[:, 2], yaw_quat[:, 3]
+            bw, bx, by, bz = q_base[:, 0], q_base[:, 1], q_base[:, 2], q_base[:, 3]
+
+            new_w = nw * bw - nx * bx - ny * by - nz * bz
+            new_x = nw * bx + nx * bw + ny * bz - nz * by
+            new_y = nw * by - nx * bz + ny * bw + nz * bx
+            new_z = nw * bz + nx * by - ny * bx + nz * bw
+
+            stock_pose_init_batch[:, 3:7] = torch.stack([new_w, new_x, new_y, new_z], dim=-1)
+            stock_pose_init_batch[:, 3:7] = stock_pose_init_batch[:, 3:7] / torch.norm(
+                stock_pose_init_batch[:, 3:7], dim=-1, keepdim=True
+            )
 
             self.qpos_torch[:, self.arm.joint_qpos_adrs] = torch.where(mask_2d, arm_init_batch, self.qpos_torch[:, self.arm.joint_qpos_adrs])
             self.qpos_torch[:, self.arm.stock_qpos_adrs] = torch.where(mask_2d, stock_pose_init_batch, self.qpos_torch[:, self.arm.stock_qpos_adrs])
