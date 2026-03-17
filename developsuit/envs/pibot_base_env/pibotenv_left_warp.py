@@ -202,14 +202,12 @@ class PiBotEnv:
 
         self.vise_open_dis = torch.empty(self.num_envs, dtype=torch.float32, device=device)
         self.rand_base = torch.zeros((self.num_envs, 2), dtype=torch.float32, device=device)
-        self.vise_base_pos = torch.zeros((self.num_envs, 2), dtype=torch.float32, device=device)
-        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
+        self.vise_base_pos = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
+        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01], [0, 0]]))
         self.vise_base_pos_range = torch.tensor(self.vise_base_pos_range, dtype=torch.float32, device=device)
 
         # 将你的 IK 函数编译为极致优化的 CUDA Graph 和融合 Kernel
         self.ikine_analytical_left_torch = torch.compile(self.ikine_analytical_left_torch)
-        self.get_reward = torch.compile(self.get_reward)
-        self._get_single_frame = torch.compile(self._get_single_frame)
 
     def fast_forward(self):
         """利用 Warp 原生 CUDA Graph 彻底消除 mjw.forward 的 CPU 发射开销"""
@@ -268,9 +266,10 @@ class PiBotEnv:
             self.vise_open_dis = torch.where(env_mask, 0.0005, self.vise_open_dis)
 
         if if_vise_base_rdm:
-            rand_base = torch.empty((self.num_envs, 2), dtype=torch.float32, device=device)
+            rand_base = torch.empty((self.num_envs, 3), dtype=torch.float32, device=device)
             rand_base[:, 0].uniform_(self.vise_base_pos_range[0][0], self.vise_base_pos_range[0][1])
             rand_base[:, 1].uniform_(self.vise_base_pos_range[1][0], self.vise_base_pos_range[1][1])
+            rand_base[:, 1].uniform_(self.vise_base_pos_range[2][0], self.vise_base_pos_range[2][1])
             self.vise_base_pos = torch.where(mask_2d, rand_base, self.vise_base_pos)
         else:
             self.vise_base_pos = torch.where(mask_2d, 0.0, self.vise_base_pos)
@@ -343,6 +342,8 @@ class PiBotEnv:
                 raise ValueError("未加载任何数据！请确保调用过 load_environment_state")
 
         else:
+            env_mask_wp = wp.from_torch(env_mask.to(torch.bool))
+            mjw.reset_data(self.mjw_model, self.mjw_data, reset=env_mask_wp)
             # 分支 C：非导入模式（纯净硬编码初始化）
             arm_init = torch.tensor([90.0, -70.0, 70.0, 0.0, 80.0, 0.0, 0.0], dtype=torch.float32, device=device) * (torch.pi / 180.0)
             stock_pose_init = torch.tensor([0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107], dtype=torch.float32, device=device)
@@ -360,10 +361,10 @@ class PiBotEnv:
 
             self.qvel_torch[:] = torch.where(mask_2d, 0.0, self.qvel_torch)
             
-            if not hasattr(self, 'ctrl_torch'): self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
+            self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
             self.ctrl_torch[:] = torch.where(mask_2d, 0.0, self.ctrl_torch)
             
-            if not hasattr(self, 'qacc_warmstart_torch'): self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
+            self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
             self.qacc_warmstart_torch[:] = torch.where(mask_2d, 0.0, self.qacc_warmstart_torch)
 
             self.zk_controller.omega = torch.where(env_mask, 0.0, self.zk_controller.omega)

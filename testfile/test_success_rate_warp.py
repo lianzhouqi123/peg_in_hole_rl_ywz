@@ -25,7 +25,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入你的 Warp 环境与网络模块
 # ==========================================
-from developsuit.envs.pibot_rl.env3_warp import Env3Warp as Env 
+from developsuit.envs.pibot_rl.env4_warp import Env4Warp as Env 
 from developsuit.DRL_utils.NN.nn1 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 
@@ -37,9 +37,9 @@ from developsuit.DRL_utils.PPO.Policy import PPO
 TOTAL_TEST_EPISODES = 2048  # 测试总轮数
 NUM_ENVS = 2048             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_1" / "303"  # 记得改环境编号
+load_file_test = RESULT_ROOT / "warp_train_1" / "402"  # 记得改环境编号
 load_name = None
-load_name = "_best"
+# load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -51,13 +51,16 @@ config = {
     
     # 环境随机化配置 (务必与训练时保持一致，以验证真正的鲁棒性)
     'step_max': 500,
+    
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': True,
     'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
-    
-    # 🌟 开启测试时的物理噪声，检验真正的 Sim-to-Real 能力！
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, 
+    'obs_noise_range': 0.005,  # 注入正负 5 毫米的视觉标定误差
+    'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
+    'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
+    'max_delay_steps': 3,
 }
 
 def main():

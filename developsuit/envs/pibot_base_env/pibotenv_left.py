@@ -128,7 +128,7 @@ class PiBotEnv:
         self.wrench_filter_coef = 0.01  # 越小越平滑
         self.vise_open_dis = np.zeros([1])
         self.vise_base_pos = np.zeros([2])
-        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
+        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01], [0, 0]]))
 
         # 控制给入标志
         self.arm_control_flag = False
@@ -195,9 +195,10 @@ class PiBotEnv:
         if if_vise_base_rdm:
             x = np.random.uniform(self.vise_base_pos_range[0, 0], self.vise_base_pos_range[0, 1])
             y = np.random.uniform(self.vise_base_pos_range[1, 0], self.vise_base_pos_range[1, 1])
-            self.vise_base_pos = np.array([x, y])
+            qz = np.random.uniform(self.vise_base_pos_range[2, 0], self.vise_base_pos_range[2, 1])
+            self.vise_base_pos = np.array([x, y, qz])
         else:
-            self.vise_base_pos = np.zeros([2])
+            self.vise_base_pos = np.zeros([3])
 
         if if_reset_data:
             if hasattr(self, 'is_state_pool') and self.is_state_pool:
