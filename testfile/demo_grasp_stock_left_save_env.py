@@ -15,17 +15,22 @@ import time, os
 
 
 show_mode="show"
-show_mode="no_show"
+# show_mode="no_show"
 if_plot = True
 # if_plot = False
 
 # 保存pre put状态
 if_save_env = True
-# if_env_env = False
+if_env_env = False
 env_save_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 if_load_env = False
 # if_load_env = True
 
+pos_rdm_range = np.array([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [5 /180 * np.pi, 0]])
+config = {
+    # 'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02], [-5 /180 * np.pi, 5 /180 * np.pi]]),
+    'vise_base_pos_range': np.array([[-0.0, 0.0], [-0.0, 0.0], [-0 /180 * np.pi, 0 /180 * np.pi]]),
+}
 
 def grasp_stock():
     # --- 配置参数 ---
@@ -139,13 +144,51 @@ def grasp_stock():
 
         # 5. 移动到插入点上方
         print("5. Lifted stock, moving above insertion point...")
-        target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-        sub_step_move(target_end, 1500, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
+        # ==========================================
+        # 3. 施加相对虎钳位姿的随机扰动 (NumPy 单线程版)
+        # ==========================================
+        # my_env.insert_pose 已经是被随机化过的虎钳位置 (单环境为 1D array)
+        pos_noise = np.zeros(3)
+        pos_noise[0] = np.random.uniform(pos_rdm_range[0, 0], pos_rdm_range[0, 1]) 
+        pos_noise[1] = np.random.uniform(pos_rdm_range[1, 0], pos_rdm_range[1, 1]) 
+        pos_noise[2] = np.random.uniform(pos_rdm_range[2, 0], pos_rdm_range[2, 1]) # Z 包含悬停基准高度与扰动
 
-        # 5. 移动到插入点上方
-        print("5. Lifted stock, moving above insertion point...")
-        target_end = my_env.insert_pose + np.array([0., 0., 0.05, 0., 0., 0., 0.])
-        sub_step_move(target_end, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
+        new_pos = my_env.insert_pose[0:3] + pos_noise
+
+        cone_half_angle = pos_rdm_range[3, 0]
+        tilt_angle = np.random.uniform(0.0, cone_half_angle)
+        azimuth = np.random.uniform(0.0, 2 * np.pi)
+
+        qw = np.cos(tilt_angle / 2.0)
+        qx = np.sin(tilt_angle / 2.0) * np.cos(azimuth)
+        qy = np.sin(tilt_angle / 2.0) * np.sin(azimuth)
+        qz = 0.0  # Numpy 中标量直接赋 0.0 即可
+        
+        q_noise = np.array([qw, qx, qy, qz])
+
+        q_base = my_env.insert_pose[3:7]
+
+        # 提取分量
+        nw, nx, ny, nz = q_noise[0], q_noise[1], q_noise[2], q_noise[3]
+        bw, bx, by, bz = q_base[0], q_base[1], q_base[2], q_base[3]
+
+        # 四元数乘法
+        new_w = nw * bw - nx * bx - ny * by - nz * bz
+        new_x = nw * bx + nx * bw + ny * bz - nz * by
+        new_y = nw * by - nx * bz + ny * bw + nz * bx
+        new_z = nw * bz + nx * by - ny * bx + nz * bw
+
+        q_new = np.array([new_w, new_x, new_y, new_z])
+        # 强制单位化
+        q_new = q_new / np.linalg.norm(q_new)
+
+        # 🌟 合并为目标位姿
+        target_end_noisy = np.concatenate([new_pos, q_new])
+
+        pos_no_noise = my_env.insert_pose[0:3] + np.array([0., 0., 0.1])
+        target_end = np.concatenate([pos_no_noise, q_new])
+        sub_step_move(target_end, 1500, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
+        sub_step_move(target_end_noisy, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
 
         if if_save_env:
             # 确保保存目录存在
@@ -173,19 +216,19 @@ def grasp_stock():
         target_x = target_data['target_x']
         target_q = target_data['target_q']
 
-    # 6. 移动到插入点
-    print("6. Reached above insertion point, moving down to insert...")
-    target_end = my_env.insert_pose.copy()
-    sub_step_move(target_end, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
+    # # 6. 移动到插入点
+    # print("6. Reached above insertion point, moving down to insert...")
+    # target_end = my_env.insert_pose.copy()
+    # sub_step_move(target_end, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
 
-    # 7. 松手
-    print("7. Reached insertion point, starting to release...")
-    sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
+    # # 7. 松手
+    # print("7. Reached insertion point, starting to release...")
+    # sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
 
-    # 8. 移动到上方 (回撤)
-    print("8. Released stock, moving up for retreat...")
-    target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-    sub_step_move(target_end, 600, gripper_val=0.0)
+    # # 8. 移动到上方 (回撤)
+    # print("8. Released stock, moving up for retreat...")
+    # target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
+    # sub_step_move(target_end, 600, gripper_val=0.0)
 
     print("\nTask completed, plotting results...")
 
@@ -232,5 +275,5 @@ def plot_results(arm_q, arm_x, target_q, target_x, touch_force, xwrench):
 
 if __name__ == "__main__":
     # 初始化机械臂关节控制程序
-    my_env = PiBotEnv(show_mode=show_mode, timestep_control=0.01)
+    my_env = PiBotEnv(show_mode=show_mode, timestep_control=0.01, config=config)
     grasp_stock()

@@ -102,7 +102,15 @@ class Env4Warp(PiBotEnv):
         # ==========================================
         # 🌟 视觉/标定误差注入配置 (默认 +/- 5mm)
         # ==========================================
-        self.obs_noise_range = config.get('obs_noise_range', 0.005) 
+        self.obs_noise_range = config.get('obs_noise_range', 0) 
+        self.camera_jitter_pos = config.get('camera_jitter_pos', 0)
+
+        # 🌟 新增：欧拉角测量误差 (默认 +/- 0.05 弧度，约 2.8 度)
+        self.obs_ori_noise_range = config.get('obs_ori_noise_range', 0)
+        self.camera_jitter_ori = config.get('camera_jitter_ori', 0)
+        
+        
+        self.obs_ori_noise = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
         
         # 预先分配好一块静态显存，用来存 2048 个环境各自的固定偏差
         self.obs_pos_noise = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
@@ -115,19 +123,26 @@ class Env4Warp(PiBotEnv):
         wrench_noise_std = config.get('wrench_noise_std', np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]))
         self.wrench_noise_std = torch.tensor(wrench_noise_std, dtype=torch.float32, device=device)
         # 零点漂移范围 (模拟温度漂移，每局恒定)
-        wrench_drift_range = config.get('wrench_drift_range', np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]))
+        wrench_drift_range = config.get('wrench_drift_range', np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
         self.wrench_drift_range = torch.tensor(wrench_drift_range, dtype=torch.float32, device=device)
+        if torch.linalg.norm(self.wrench_drift_range) < 1e-6:
+            self.if_wrench_drift_range = False
+        else:
+            self.if_wrench_drift_range = True
         
         self.wrench_drift = torch.zeros((self.num_envs, 6), device=device)
         self.noisy_xwrench = torch.zeros((self.num_envs, 6), device=device)
 
         # 2. 动作延迟队列 (Ring Buffer)
         # 假设最大延迟 3 步 (对应 dt=0.01 下的 30ms 延迟，非常符合真机 EtherCAT 周期)
-        self.max_delay_steps = config.get('max_delay_steps', 3)
+        self.max_delay_steps = config.get('max_delay_steps', 0)
         # 存储历史动作：[num_envs, 历史深度(4), action_dim(12)]
         self.action_history = torch.zeros((self.num_envs, self.max_delay_steps + 1, self.action_dim), device=device)
         # 每个环境各自的实际延迟步数
         self.delay_steps = torch.zeros(self.num_envs, dtype=torch.long, device=device)
+
+        self.get_reward = torch.compile(self.get_reward)
+        self._get_single_frame = torch.compile(self._get_single_frame)
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
         is_global_reset = env_mask is None
@@ -158,18 +173,22 @@ class Env4Warp(PiBotEnv):
         # ==========================================
         # 🌟 3. 刷新标定视觉误差 (蒙眼大法)
         # ==========================================
-        if self.obs_noise_range > 0.0:
-            # 全量生成新的随机偏差 [2048, 3]
-            new_noise = torch.empty((self.num_envs, 3), device=device).uniform_(-self.obs_noise_range, self.obs_noise_range)
-            # 只有刚好触发 reset 的环境，才会被注入新的随机偏差，其余保持原有的“系统偏差”
-            self.obs_pos_noise = torch.where(mask_2d, new_noise, self.obs_pos_noise)
+        # 全量生成新的随机偏差 [2048, 3]
+        new_noise = torch.empty((self.num_envs, 3), device=device).uniform_(-self.obs_noise_range, self.obs_noise_range)
+        # 只有刚好触发 reset 的环境，才会被注入新的随机偏差，其余保持原有的“系统偏差”
+        self.obs_pos_noise = torch.where(mask_2d, new_noise, self.obs_pos_noise)
+
+        # 🌟 新增：刷新欧拉角旋转偏差
+        new_ori_noise = torch.empty((self.num_envs, 3), device=device).uniform_(-self.obs_ori_noise_range, self.obs_ori_noise_range)
+        self.obs_ori_noise = torch.where(mask_2d, new_ori_noise, self.obs_ori_noise)
         
         # ==========================================
         # 🌟 刷新 F/T 传感器零漂与延迟属性
         # ==========================================
         # 给重置的环境生成新的固定零漂
-        new_drift = torch.empty((self.num_envs, 6), device=device).uniform_(-1.0, 1.0) * self.wrench_drift_range
-        self.wrench_drift = torch.where(mask_2d, new_drift, self.wrench_drift)
+        if self.if_wrench_drift_range:
+            new_drift = torch.empty((self.num_envs, 6), device=device).uniform_(-1.0, 1.0) * self.wrench_drift_range
+            self.wrench_drift = torch.where(mask_2d, new_drift, self.wrench_drift)
 
         # 给重置的环境生成新的随机延迟步数 (0 到 max_delay 之间)
         new_delay = torch.randint(0, self.max_delay_steps + 1, (self.num_envs,), device=device)
@@ -413,28 +432,49 @@ class Env4Warp(PiBotEnv):
             return next_obs.cpu().numpy().squeeze(), reward.cpu().item(), done.cpu().item(), info_single
 
         return next_obs, reward, done, info
-
+    
     def _get_single_frame(self):
         """计算当前物理步的单帧 18 维特征"""
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
+        # ==========================================
+        # 1. 计算带有“标定偏置 (系统误差)”的基础误差
+        # ==========================================
+        # 平移误差
         true_pos_err = g_pose[:, 0:3] - i_pose[:, 0:3] 
         obs_pos_err = true_pos_err + self.obs_pos_noise
         
+        # 旋转误差
         rot_g = quat2mat(g_pose[:, 3:7])
         rot_i = quat2mat(i_pose[:, 3:7])
         rot_err = torch.bmm(rot_i.transpose(1, 2), rot_g)
-        euler_err, _ = mat2eul(rot_err)
+        true_euler_err, _ = mat2eul(rot_err)
+        obs_euler_err = true_euler_err + self.obs_ori_noise
 
+        # ==========================================
+        # 🌟 2. 注入 Camera Jitter (高频画面抖动误差)
+        # ==========================================
+        # 每步生成 +/- 0.5mm 的位置高频抖动
+        camera_jitter_pos = torch.empty((self.num_envs, 3), device=device).uniform_(-self.camera_jitter_pos, self.camera_jitter_pos)
+        obs_pos_err += camera_jitter_pos
+
+        # 每步生成 +/- 0.005 弧度 (约 0.3度) 的姿态高频抖动
+        camera_jitter_ori = torch.empty((self.num_envs, 3), device=device).uniform_(-self.camera_jitter_ori, self.camera_jitter_ori)
+        obs_euler_err += camera_jitter_ori
+
+        # ==========================================
+        # 3. 获取其他状态并拼接
+        # ==========================================
         current_vel = self.eef_dn_controller.x_c_dot
 
-        # 🚨 修改这里：网络看到的不再是完美的 xwrench_clean，而是被污染的 noisy_xwrench
+        # 力觉数据 (已经包含了白噪声和零漂)
         f_ext_noisy = self.noisy_xwrench
 
-        single_obs = torch.cat([obs_pos_err, euler_err, current_vel, f_ext_noisy], dim=-1)
+        # 拼接最终的单帧观测
+        single_obs = torch.cat([obs_pos_err, obs_euler_err, current_vel, f_ext_noisy], dim=-1)
         
-        # 🌟 修复 2：把防 NaN 护盾加回来！防止矩阵运算产生极小瑕疵毒化网络
+        # 极小瑕疵护盾
         single_obs = torch.nan_to_num(single_obs, nan=0.0)
         
         return single_obs

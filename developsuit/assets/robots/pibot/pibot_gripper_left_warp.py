@@ -56,7 +56,7 @@ class PiBot_left_warp:
         self.joint_vise_back_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_JOINT, joint_name_vise_back)
         self.joint_vise_back_qpos_adrs = self.mj_model.jnt_qposadr[self.joint_vise_back_ids]
         self.joint_vise_back_qpos_adrs = torch.tensor(self.joint_vise_back_qpos_adrs, dtype=torch.long, device=device)
-        joint_vise_base = ["vise_x_joint", "vise_y_joint"]
+        joint_vise_base = ["vise_x_joint", "vise_y_joint", "vise_qz_joint"]
         self.joint_vise_base_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_JOINT, joint_vise_base)
         self.joint_vise_base_qpos_adrs = self.mj_model.jnt_qposadr[self.joint_vise_base_ids]
         self.joint_vise_base_qpos_adrs = torch.tensor(self.joint_vise_base_qpos_adrs, dtype=torch.long, device=device)

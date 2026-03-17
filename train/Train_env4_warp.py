@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "402"
+save_file = RESULT_ROOT / "warp_train_1" / "403"
 load_file_test = RESULT_ROOT / "warp_train_1" / "101"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_1e4.pt"
@@ -80,17 +80,20 @@ config = {
     'target_kl': 0.02,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 1000,
+    'max_episodes': 400,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
 
     'if_vise_open_rdm': False,
     'if_vise_base_rdm': True,
-    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02]]),
+    'vise_base_pos_range': np.array([[-0.02, 0.02], [-0.02, 0.02], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
-    'obs_noise_range': 0.005,  # 注入正负 5 毫米的视觉标定误差
+    'obs_noise_range': 0.01,  # 注入正负 10 毫米的最大视觉标定误差
+    'camera_jitter_pos': 0.0005,  # 每步都施加
+    'obs_ori_noise_range': 0.05,
+    'camera_jitter_ori': 0.005,
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
     'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
     'max_delay_steps': 3,
