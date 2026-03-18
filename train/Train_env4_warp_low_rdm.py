@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "311"
+save_file = RESULT_ROOT / "warp_train_1" / "313"
 load_file_train = None
 # load_file_train = RESULT_ROOT / "warp_train_1" / "411"
 load_name = None
@@ -71,19 +71,19 @@ config = {
 
     # Buffer 总量: 2048 * 128 = 262,144
     'ppo_epoch': 3, # 稍微多压榨一下这庞大的数据
-    'mini_batch_size': 65536,  # 262144 / 32768 = 8 个 batch，共更新 8*4=32 次
+    'mini_batch_size': 131072,  # 262144 / 32768 = 8 个 batch，共更新 8*4=32 次
 
     # 学习率保持平稳
     'actor_lr': 1e-4,
     'critic_lr': 3e-4,
     'gamma': 0.99,
     'gae_lambda': 0.95,
-    'min_lr': 1e-5,
+    'min_lr': 3e-5,
     'entropy_coef': 1e-3,
     'target_kl': 0.02,
 
     # 因为 num_steps 变小了，相当于单个 Episode 变短了，所以总回合数要相应拉长
-    'max_episodes': 1000,
+    'max_episodes': 600,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -97,14 +97,14 @@ config = {
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.03,
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
     'wrench_drift_range': np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    'max_delay_steps': 0,
+    'max_delay_steps': 2,
 }
 
 def main():
