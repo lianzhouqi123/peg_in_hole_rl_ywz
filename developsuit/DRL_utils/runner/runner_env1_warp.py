@@ -86,7 +86,7 @@ def run_ppo_training(env, ppo, buffer, config):
         epoch_done_reward_sum = torch.tensor(0.0, device=device)
         epoch_done_pos_err_sum = torch.tensor(0.0, device=device)
         epoch_done_count = torch.tensor(0, dtype=torch.long, device=device)
-
+ 
         for step in range(num_steps):
             real_action_t, log_prob_t, z_t = ppo.get_actions(obs)
             value_t = ppo.get_values(obs).squeeze(-1)

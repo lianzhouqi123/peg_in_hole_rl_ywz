@@ -37,9 +37,9 @@ from developsuit.DRL_utils.PPO.Policy import PPO
 TOTAL_TEST_EPISODES = 2048  # 测试总轮数
 NUM_ENVS = 2048             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_1" / "421"  # 记得改环境编号
-load_name = None
-# load_name = "_best"
+load_file_test = RESULT_ROOT / "warp_train_1" / "311"  # 记得改环境编号
+# load_name = None
+load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
