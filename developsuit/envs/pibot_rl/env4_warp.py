@@ -415,7 +415,9 @@ class Env4Warp(PiBotEnv):
         info['runaway_fail'] = runaway_mask # 可以加个标记看看它是不是想逃跑
 
         self.i_step += 1
-        done = is_success | fail_mask | (self.i_step >= self.step_max - 1)
+        time_limit_mask = (~(is_success | fail_mask)) & (self.i_step >= self.step_max - 1)
+        done = is_success | fail_mask | time_limit_mask
+        info['time_limit'] = time_limit_mask
 
         if is_numpy and self.num_envs == 1:
             info_single = {k: v.cpu().item() if isinstance(v, torch.Tensor) and v.numel() == 1 else v

@@ -21,12 +21,15 @@ class PPOBuffer:
 
         self.values = torch.zeros((num_steps + 1,), dtype=torch.float32, device=device)
         self.masks = torch.ones((num_steps + 1,), dtype=torch.float32, device=device)
+        self.time_limit_masks = torch.zeros((num_steps,), dtype=torch.bool, device=device)
+        self.time_limit_values = torch.zeros((num_steps,), dtype=torch.float32, device=device)
 
         self.rewards = torch.zeros((num_steps,), dtype=torch.float32, device=device)
         self.returns = torch.zeros((num_steps,), dtype=torch.float32, device=device)
         self.advantages = torch.zeros((num_steps,), dtype=torch.float32, device=device)
 
-    def insert(self, obs, critic_obs, action, log_prob, z, value, reward, done):
+    def insert(self, obs, critic_obs, action, log_prob, z, value, reward, done,
+               time_limit=None, time_limit_value=None):
         if self.step >= self.num_steps:
             raise ValueError("Buffer 已满，请先执行 PPO 更新后再 clear！")
 
@@ -43,6 +46,15 @@ class PPOBuffer:
         self.values[self.step].copy_(to_tensor(value))
         self.rewards[self.step].copy_(to_tensor(reward))
         self.masks[self.step + 1].copy_(torch.tensor(0.0 if done else 1.0, dtype=torch.float32, device=device))
+        if time_limit is None:
+            self.time_limit_masks[self.step].zero_()
+            self.time_limit_values[self.step].zero_()
+        else:
+            self.time_limit_masks[self.step].copy_(torch.tensor(bool(time_limit), dtype=torch.bool, device=device))
+            if time_limit_value is None:
+                self.time_limit_values[self.step].zero_()
+            else:
+                self.time_limit_values[self.step].copy_(to_tensor(time_limit_value))
 
         self.step += 1
 
@@ -51,7 +63,12 @@ class PPOBuffer:
 
         gae = 0
         for i in reversed(range(self.step)):
-            delta = self.rewards[i] + gamma * self.values[i + 1] * self.masks[i + 1] - self.values[i]
+            bootstrap_value = torch.where(
+                self.time_limit_masks[i],
+                self.time_limit_values[i],
+                self.values[i + 1] * self.masks[i + 1]
+            )
+            delta = self.rewards[i] + gamma * bootstrap_value - self.values[i]
             gae = delta + gamma * gae_lambda * self.masks[i + 1] * gae
             self.advantages[i] = gae
             self.returns[i] = gae + self.values[i]
