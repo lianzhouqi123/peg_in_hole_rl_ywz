@@ -47,6 +47,11 @@ def run_ppo_training(env, ppo, buffer, config):
 
             action_np = real_action_t.cpu().numpy().squeeze()
             next_obs, reward, done, info = env.step(action_np)
+            time_limit = info.get('time_limit', False)
+            time_limit_value = None
+            if time_limit:
+                next_obs_tensor = torch.tensor(next_obs, dtype=torch.float32, device=device)
+                time_limit_value = ppo.get_values(next_obs_tensor).detach().cpu().item()
 
             scaled_reward = reward_scal(np.array([reward], dtype=np.float32))[0]
 
@@ -58,7 +63,9 @@ def run_ppo_training(env, ppo, buffer, config):
                 z=z_t,  # 准确无误地将 z_t 塞进 buffer
                 value=value_t,
                 reward=scaled_reward,
-                done=done
+                done=done,
+                time_limit=time_limit,
+                time_limit_value=time_limit_value
             )
 
             obs = next_obs

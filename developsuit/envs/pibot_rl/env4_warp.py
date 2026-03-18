@@ -90,6 +90,16 @@ class Env4Warp(PiBotEnv):
         # 预分配历史记录 Buffer [num_envs, 5, 18]
         self.obs_history = torch.zeros((self.num_envs, self.history_len, self.single_obs_dim), dtype=torch.float32, device=device)
 
+        # 预分配在 GPU 上的归一化系数
+        # 位置误差 (m): 放大 10 倍
+        self.scale_pos = torch.tensor(10.0, dtype=torch.float32, device=device)
+        # 姿态误差 (rad): 放大 10 倍 
+        self.scale_ori = torch.tensor(10.0, dtype=torch.float32, device=device)
+        # 速度 (m/s, rad/s): 线速度放大 2 倍，角速度不变
+        self.scale_vel = torch.tensor([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=torch.float32, device=device)
+        # 力觉 (N, Nm): 🚨 最关键！接触力除以 50，力矩除以 2
+        self.scale_wrench = torch.tensor([1/50.0, 1/50.0, 1/50.0, 1/2.0, 1/2.0, 1/2.0], dtype=torch.float32, device=device)
+
         # 保持与 Numpy 一致的数据范围，由神经网络层面上转换
         action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
         action_max = np.array([0.05] * 6 + [300.0] * 6, dtype=np.float32)
@@ -118,20 +128,8 @@ class Env4Warp(PiBotEnv):
         # ==========================================
         # 🌟 Sim-to-Real 域随机化：F/T 传感器与动作延迟
         # ==========================================
-        # 1. 传感器噪声预设 (前3维是力 N，后3维是力矩 Nm)
-        # 白噪声标准差 (模拟高频电噪声)
-        wrench_noise_std = config.get('wrench_noise_std', np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]))
-        self.wrench_noise_std = torch.tensor(wrench_noise_std, dtype=torch.float32, device=device)
-        # 零点漂移范围 (模拟温度漂移，每局恒定)
-        wrench_drift_range = config.get('wrench_drift_range', np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
-        self.wrench_drift_range = torch.tensor(wrench_drift_range, dtype=torch.float32, device=device)
-        if torch.linalg.norm(self.wrench_drift_range) < 1e-6:
-            self.if_wrench_drift_range = False
-        else:
-            self.if_wrench_drift_range = True
-        
-        self.wrench_drift = torch.zeros((self.num_envs, 6), device=device)
-        self.noisy_xwrench = torch.zeros((self.num_envs, 6), device=device)
+        self.ctrl_alpha = self.config.get('ctrl_alpha', 0.12)
+        self.ctrl_f_ext_filtered = torch.zeros((self.num_envs, 6), device=device)
 
         # 2. 动作延迟队列 (Ring Buffer)
         # 假设最大延迟 3 步 (对应 dt=0.01 下的 30ms 延迟，非常符合真机 EtherCAT 周期)
@@ -182,13 +180,8 @@ class Env4Warp(PiBotEnv):
         new_ori_noise = torch.empty((self.num_envs, 3), device=device).uniform_(-self.obs_ori_noise_range, self.obs_ori_noise_range)
         self.obs_ori_noise = torch.where(mask_2d, new_ori_noise, self.obs_ori_noise)
         
-        # ==========================================
-        # 🌟 刷新 F/T 传感器零漂与延迟属性
-        # ==========================================
-        # 给重置的环境生成新的固定零漂
-        if self.if_wrench_drift_range:
-            new_drift = torch.empty((self.num_envs, 6), device=device).uniform_(-1.0, 1.0) * self.wrench_drift_range
-            self.wrench_drift = torch.where(mask_2d, new_drift, self.wrench_drift)
+        # 确保滤波器的历史记忆不串位
+        self.ctrl_f_ext_filtered = torch.where(mask_2d, self.xwrench_clean, self.ctrl_f_ext_filtered)
 
         # 给重置的环境生成新的随机延迟步数 (0 到 max_delay 之间)
         new_delay = torch.randint(0, self.max_delay_steps + 1, (self.num_envs,), device=device)
@@ -263,9 +256,6 @@ class Env4Warp(PiBotEnv):
         self.prev_pos_err = torch.where(env_mask, new_prev_pos_err, self.prev_pos_err)
         self.prev_ori_err = torch.where(env_mask, new_prev_ori_err, self.prev_ori_err)
 
-        white_noise = torch.randn((self.num_envs, 6), device=device) * self.wrench_noise_std
-        self.noisy_xwrench = self.xwrench_clean + self.wrench_drift + white_noise
-
         initial_frame = self._get_single_frame()
         mask_3d = env_mask.view(-1, 1, 1) 
         initial_frame_expanded = initial_frame.unsqueeze(1).expand(-1, self.history_len, -1)
@@ -323,10 +313,11 @@ class Env4Warp(PiBotEnv):
         # ==========================================
         # 🌟 F/T 传感器噪声污染
         # ==========================================
-        # 每一步都生成全新的高频白噪声
-        white_noise = torch.randn((self.num_envs, 6), device=device) * self.wrench_noise_std
-        # 合成最终被污染的力觉：真实物理力 + 固定零漂 + 实时高频白噪声
-        self.noisy_xwrench = self.xwrench_clean + self.wrench_drift + white_noise
+        # 1. 此时的 self.xwrench_clean 已经从底层继承了"有色噪声"和"漂移"，并且去除了初始重力 bias
+        current_noisy_wrench = self.xwrench_clean
+
+        # 2. 进行第二道重度低通滤波 (专供控制器维持物理稳定)
+        self.ctrl_f_ext_filtered = self.ctrl_alpha * current_noisy_wrench + (1 - self.ctrl_alpha) * self.ctrl_f_ext_filtered
 
         m_diag = self.eef_dn_controller.Md
         k_safe = torch.clamp(k, min=1e-3)
@@ -336,10 +327,10 @@ class Env4Warp(PiBotEnv):
             self.eef_dn_controller.Kd = k_safe
             self.eef_dn_controller.Dd = d_diag
 
-        # 🚨 注意：导纳控制器也必须使用污染后的力！因为真机的控制器读到的也是污染的传感器数据
+        # 3. 导纳控制器吃经过极致平滑的数据
         xc = self.eef_dn_controller.forward(
             x_d=self.xd,
-            F_ext=self.noisy_xwrench,  # <--- 修改这里：传入加噪后的力！
+            F_ext=self.ctrl_f_ext_filtered,  # <--- 使用小脑专属平滑力
             x_d_dot=dxd,
             x_d_ddot=ddxd
         )
@@ -424,7 +415,9 @@ class Env4Warp(PiBotEnv):
         info['runaway_fail'] = runaway_mask # 可以加个标记看看它是不是想逃跑
 
         self.i_step += 1
-        done = is_success | fail_mask | (self.i_step >= self.step_max - 1)
+        time_limit_mask = (~(is_success | fail_mask)) & (self.i_step >= self.step_max - 1)
+        done = is_success | fail_mask | time_limit_mask
+        info['time_limit'] = time_limit_mask
 
         if is_numpy and self.num_envs == 1:
             info_single = {k: v.cpu().item() if isinstance(v, torch.Tensor) and v.numel() == 1 else v
@@ -434,48 +427,52 @@ class Env4Warp(PiBotEnv):
         return next_obs, reward, done, info
     
     def _get_single_frame(self):
-        """计算当前物理步的单帧 18 维特征"""
+        """计算当前物理步的单帧 18 维特征 (带有严格的数值缩放)"""
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
-        # ==========================================
-        # 1. 计算带有“标定偏置 (系统误差)”的基础误差
-        # ==========================================
-        # 平移误差
+        # 1. 基础误差计算与加噪
         true_pos_err = g_pose[:, 0:3] - i_pose[:, 0:3] 
         obs_pos_err = true_pos_err + self.obs_pos_noise
         
-        # 旋转误差
         rot_g = quat2mat(g_pose[:, 3:7])
         rot_i = quat2mat(i_pose[:, 3:7])
         rot_err = torch.bmm(rot_i.transpose(1, 2), rot_g)
         true_euler_err, _ = mat2eul(rot_err)
         obs_euler_err = true_euler_err + self.obs_ori_noise
 
-        # ==========================================
-        # 🌟 2. 注入 Camera Jitter (高频画面抖动误差)
-        # ==========================================
-        # 每步生成 +/- 0.5mm 的位置高频抖动
         camera_jitter_pos = torch.empty((self.num_envs, 3), device=device).uniform_(-self.camera_jitter_pos, self.camera_jitter_pos)
         obs_pos_err += camera_jitter_pos
 
-        # 每步生成 +/- 0.005 弧度 (约 0.3度) 的姿态高频抖动
         camera_jitter_ori = torch.empty((self.num_envs, 3), device=device).uniform_(-self.camera_jitter_ori, self.camera_jitter_ori)
         obs_euler_err += camera_jitter_ori
 
-        # ==========================================
-        # 3. 获取其他状态并拼接
-        # ==========================================
         current_vel = self.eef_dn_controller.x_c_dot
 
-        # 力觉数据 (已经包含了白噪声和零漂)
-        f_ext_noisy = self.noisy_xwrench
+        # 2. 获取原始力觉 (经过了第一道轻度硬件滤波的有色噪声)
+        f_ext_noisy = self.xwrench_clean
 
-        # 拼接最终的单帧观测
-        single_obs = torch.cat([obs_pos_err, obs_euler_err, current_vel, f_ext_noisy], dim=-1)
+        # ==========================================
+        # 🌟 3. 执行归一化缩放 (将所有数值强压至 [-1, 1] 附近)
+        # ==========================================
+        obs_pos_err_scaled = obs_pos_err * self.scale_pos
+        obs_euler_err_scaled = obs_euler_err * self.scale_ori
+        current_vel_scaled = current_vel * self.scale_vel
+        f_ext_scaled = f_ext_noisy * self.scale_wrench
+
+        # 4. 拼接最终的单帧观测 (总维度: 3+3+6+6 = 18)
+        single_obs = torch.cat([
+            obs_pos_err_scaled, 
+            obs_euler_err_scaled, 
+            current_vel_scaled, 
+            f_ext_scaled
+        ], dim=-1)
         
         # 极小瑕疵护盾
         single_obs = torch.nan_to_num(single_obs, nan=0.0)
+        
+        # 🚨 绝对安全锁：切断任何超出 [-5.0, 5.0] 的极端离群值，彻底保护梯度
+        single_obs = torch.clamp(single_obs, min=-5.0, max=5.0)
         
         return single_obs
 
@@ -535,6 +532,9 @@ class Env4Warp(PiBotEnv):
 
         # 合并所有奖励
         reward = r_pos_progress + r_ori_progress + r_force_penalty + r_success
+
+        # 🚨 防止 progress 算出极端离群值导致 Advantage 爆炸
+        reward = torch.clamp(reward, min=-100.0, max=400.0)
 
         info = {
             'is_success': is_success,

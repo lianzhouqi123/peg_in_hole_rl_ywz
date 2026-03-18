@@ -101,7 +101,7 @@ class PiBotEnv:
         self.timestep_control = timestep_control
         self.noise_v_linear = self.config.get("noise_v_linear", 0.005)
         self.noise_v_angular =self.config.get("noise_v_angular", 0.01)
-        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01]]))
+        self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01], [0, 0]]))
 
         # 创建机器人
         self.arm = PiBot_left()
@@ -125,10 +125,25 @@ class PiBotEnv:
         self.zk_controller = Zk_Controller(timestep=self.timestep_control)
         self.wrench_eef_left = np.zeros([6], dtype=np.float64)
         self.xwrench_eef_left = np.zeros([6], dtype=np.float64)
-        self.wrench_filter_coef = 0.01  # 越小越平滑
-        self.vise_open_dis = np.zeros([1])
-        self.vise_base_pos = np.zeros([2])
+        self.sensor_alpha = self.config.get('sensor_alpha', 0.45)
+        self.wrench_noise_std = np.array(
+            self.config.get('wrench_noise_std', [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            dtype=np.float32,
+        )
+        self.wrench_drift_range = np.array(
+            self.config.get('wrench_drift_range', [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            dtype=np.float32,
+        )
+        self.if_wrench_drift_range = np.linalg.norm(self.wrench_drift_range) > 1e-6
+        self.wrench_drift = np.zeros(6, dtype=np.float32)
+        self.vise_open_dis = np.zeros([2])
+        self.vise_base_pos = np.zeros([3])
         self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01], [0, 0]]))
+        self.stock_pose_init_default = np.array([0.15, -0.5, 0.72, 0.707107, 0.0, 0.0, 0.707107], dtype=np.float32)
+        self.stock_pose_init_range = np.array(
+            self.config.get("stock_pose_init_range", np.array([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])),
+            dtype=np.float32,
+        )
 
         # 控制给入标志
         self.arm_control_flag = False
@@ -179,6 +194,34 @@ class PiBotEnv:
             if time_until_next_step > 0:
                 time.sleep(time_until_next_step)
 
+    @staticmethod
+    def _quat_multiply_wxyz(q1, q2):
+        w1, x1, y1, z1 = q1
+        w2, x2, y2, z2 = q2
+        return np.array([
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+        ], dtype=np.float32)
+
+    def _sample_stock_pose_init(self):
+        stock_pose_init = self.stock_pose_init_default.copy()
+        rand_stock = np.zeros(3, dtype=np.float32)
+        rand_stock[0] = np.random.uniform(self.stock_pose_init_range[0, 0], self.stock_pose_init_range[0, 1])
+        rand_stock[1] = np.random.uniform(self.stock_pose_init_range[1, 0], self.stock_pose_init_range[1, 1])
+        rand_stock[2] = np.random.uniform(self.stock_pose_init_range[2, 0], self.stock_pose_init_range[2, 1])
+
+        stock_pose_init[0] += rand_stock[0]
+        stock_pose_init[1] += rand_stock[1]
+
+        yaw = rand_stock[2]
+        yaw_quat = np.array([np.cos(yaw / 2.0), 0.0, 0.0, np.sin(yaw / 2.0)], dtype=np.float32)
+        stock_pose_init[3:7] = self._quat_multiply_wxyz(yaw_quat, stock_pose_init[3:7])
+        stock_pose_init[3:7] /= np.linalg.norm(stock_pose_init[3:7]) + 1e-8
+
+        return stock_pose_init
+
     # 初始化环境
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False):
         """
@@ -188,7 +231,7 @@ class PiBotEnv:
         """
         # 随机化虎钳夹角 偏置已71mm，0.0035对应80mm
         if if_vise_open_rdm:
-            self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0045)
+            self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0035)
         else:
             self.vise_open_dis = np.ones([2]) * 0.0005  # 72mm
             
@@ -199,6 +242,13 @@ class PiBotEnv:
             self.vise_base_pos = np.array([x, y, qz])
         else:
             self.vise_base_pos = np.zeros([3])
+
+        vise_base_offset = self.vise_base_pos.copy()
+
+        if self.if_wrench_drift_range:
+            self.wrench_drift = np.random.uniform(-1.0, 1.0, size=6).astype(np.float32) * self.wrench_drift_range
+        else:
+            self.wrench_drift = np.zeros(6, dtype=np.float32)
 
         if if_reset_data:
             if hasattr(self, 'is_state_pool') and self.is_state_pool:
@@ -215,7 +265,8 @@ class PiBotEnv:
 
                 # 使用池子中的随机化目标
                 self.vise_open_dis = self.state_pool['vise_open_dis'][idx].numpy()
-                self.vise_base_pos = self.state_pool['vise_base_pos'][idx].numpy()
+                loaded_vise_base_pos = self.state_pool['vise_base_pos'][idx].numpy()
+                self.vise_base_pos = loaded_vise_base_pos + vise_base_offset
 
                 self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
                 self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
@@ -245,6 +296,8 @@ class PiBotEnv:
                 if 'qacc_warmstart' in self.reset_data:
                     self.physics.data.qacc_warmstart[:] = self.reset_data['qacc_warmstart'][:]
 
+                loaded_vise_base_pos = np.array(self.physics.bind(self.vise_base_joints).qpos).reshape([-1])
+                self.vise_base_pos = loaded_vise_base_pos + vise_base_offset
                 self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
                 self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
 
@@ -288,11 +341,16 @@ class PiBotEnv:
                 # 前提：你的 dm_control 版本中存在 self.left_site_jac 属性返回当前 6x6 雅可比矩阵
                 if hasattr(self, 'left_site_jac_physics'):
                     jac = self.left_site_jac_physics
-                    jac_pinv = np.linalg.pinv(jac)
-                    noise_dq = jac_pinv @ noise_dxd
+                    jac_t = jac.T
+                    lambda_sq = 1e-4
+                    A = jac_t @ jac + lambda_sq * np.eye(6)
+                    B = jac_t @ noise_dxd
+                    noise_dq = np.linalg.solve(A, B)
+                    noise_dq = np.nan_to_num(noise_dq, nan=0.0)
 
                     # 4. 注射躯体：仅修改机械臂的 6 个关节速度，保护夹爪！
-                    self.arm_qvel_left[:] += noise_dq
+                    current_qvel_left = np.array(self.physics.bind(self.arm.joint_lefts).qvel).reshape([-1])
+                    self.physics.bind(self.arm.joint_lefts).qvel[:] = current_qvel_left + noise_dq
 
                     # 再次前向传播以生效
                     self.physics.forward()
@@ -301,7 +359,7 @@ class PiBotEnv:
 
         else:
             arm_init = np.array([90, -70, 70, 0., 80., 0., 0. ]) / 180 * np.pi
-            stack_pose_init = np.array([0.15, -0.5, 0.72, 0.707107, 0., 0., 0.707107])
+            stack_pose_init = self._sample_stock_pose_init()
 
             # 重置物理系统，带入值
             with self.physics.reset_context():
@@ -310,6 +368,9 @@ class PiBotEnv:
                 self.physics.bind(self.stock_joint).qpos[:] = stack_pose_init
                 self.physics.bind(self.vise_base_joints).qpos[:] = self.vise_base_pos
                 self.physics.bind(self.vise_open_joints).qpos[:] = self.vise_open_dis
+                self.physics.data.qvel[:] = 0.0
+                self.physics.data.ctrl[:] = 0.0
+                self.physics.data.qacc_warmstart[:] = 0.0
 
                 self.arm_control_flag = False
 
@@ -320,6 +381,15 @@ class PiBotEnv:
                     self.dxd_filtered = np.zeros(6)
                 if hasattr(self, 'eef_dn_controller'):
                     self.eef_dn_controller.x_c_dot = np.zeros(6)
+
+                self.controller.integral[:] = 0.0
+                self.wrench_eef_left[:] = 0.0
+                self.xwrench_eef_left[:] = 0.0
+                self.zk_controller.omega = 0.0
+                self.zk_controller.T_touch_old = 0.0
+                self.zk_controller.flag_touch_current = False
+                self.zk_controller.T_touch_filtered = 0.0
+                self.zk_controller.ddq_last = 0.0
 
             self.physics.step()
 
@@ -381,13 +451,16 @@ class PiBotEnv:
             self.physics.step()
 
         # ==========================================
-        # 【致胜修复 1】：把滤波移出循环！
-        # 确保它的更新频率和 Warp 环境的 0.01s 绝对一致！
+        # 与 Warp 版对齐：力觉 = 真实读数 + 漂移 + 白噪声，再做一级低通
         # ==========================================
-        self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
-                                + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
-        self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
-                                 + (1 - self.wrench_filter_coef) * self.xwrench_eef_left)
+        raw_wrench = self.wrench_eef_left_raw
+        raw_xwrench = self.xwrench_eef_left_raw
+        white_noise_w = np.random.randn(6).astype(np.float32) * self.wrench_noise_std
+        white_noise_x = np.random.randn(6).astype(np.float32) * self.wrench_noise_std
+        noisy_raw_wrench = raw_wrench + self.wrench_drift + white_noise_w
+        noisy_raw_xwrench = raw_xwrench + self.wrench_drift + white_noise_x
+        self.wrench_eef_left = self.sensor_alpha * noisy_raw_wrench + (1 - self.sensor_alpha) * self.wrench_eef_left
+        self.xwrench_eef_left = self.sensor_alpha * noisy_raw_xwrench + (1 - self.sensor_alpha) * self.xwrench_eef_left
 
         # 显示
         self.render()
@@ -441,17 +514,12 @@ class PiBotEnv:
             
         elif load_path_str.endswith('.npz'):
             self.is_state_pool = False
-            self.reset_data = np.load(load_path, allow_pickle=True)
-            # 如果是 npz，通常是一个 np array array(dict)，需要解包
-            if self.reset_data.ndim == 0:
-                self.reset_data = self.reset_data.item()
+            loaded = np.load(load_path, allow_pickle=True)
+            self.reset_data = {k: loaded[k] for k in loaded.files}
             print(f"[*] 成功加载单状态文件 (.npz)。")
             
         else:
             raise ValueError("不支持的文件格式，请使用 .pt 或 .npz 后缀的文件。")
-
-        # 兼容原有逻辑，加载后自动 reset 一次
-        self.reset(if_reset_data=True)
 
     @property
     def arm_qpos(self):
@@ -518,6 +586,10 @@ class PiBotEnv:
         return np.vstack(ee_poses).reshape([-1, 7])
 
     @property
+    def xpose_left(self):
+        return self.xpose
+
+    @property
     def base_xpos(self):
         base_poses = []
         for ii in range(len(self.arm.base_site)):
@@ -536,6 +608,14 @@ class PiBotEnv:
             base_mats.append(base_mat)
 
         return np.stack(base_mats, axis=0).reshape([-1, 3, 3])
+
+    @property
+    def base_xpos_left(self):
+        return self.base_xpos
+
+    @property
+    def base_xmat_left(self):
+        return self.base_xmat
 
     @property
     def base_omega(self):
@@ -650,6 +730,10 @@ class PiBotEnv:
         jacobian_left = jacobian[:, left_joint_dof_ins]
 
         return jacobian_left
+
+    @property
+    def left_site_jac(self):
+        return self.left_site_jac_physics
 
     @property
     def grp_distance(self):

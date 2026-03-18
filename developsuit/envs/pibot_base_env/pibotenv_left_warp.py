@@ -152,7 +152,22 @@ class PiBotEnv:
         self.zk_controller = Zk_Warp_Controller(nworld=self.num_envs, timestep=self.timestep_control)
         self.wrench_eef_left = torch.zeros([self.num_envs, 6], dtype=torch.float32, device=device)
         self.xwrench_eef_left = torch.zeros([self.num_envs, 6], dtype=torch.float32, device=device)
-        self.wrench_filter_coef = 0.01  # 越小越平滑
+
+        # ==========================================
+        # 🌟 修改点 1：移除旧的 filter_coef，新增传感器物理特性
+        # ==========================================
+        self.sensor_alpha = self.config.get('sensor_alpha', 0.45)  # 第一道硬件级滤波系数 (约 13Hz)
+        
+        # 从配置中读取噪声标准差和漂移范围 (支持默认值回退)
+        wrench_noise_std = self.config.get('wrench_noise_std', np.array([0., 0., 0., 0.0, 0.0, 0.0]))
+        self.wrench_noise_std = torch.tensor(wrench_noise_std, dtype=torch.float32, device=device)
+        
+        wrench_drift_range = self.config.get('wrench_drift_range', np.array([.0, .0, .0, 0.0, 0.0, 0.0]))
+        self.wrench_drift_range = torch.tensor(wrench_drift_range, dtype=torch.float32, device=device)
+        
+        self.if_wrench_drift_range = torch.linalg.norm(self.wrench_drift_range) > 1e-6
+        self.wrench_drift = torch.zeros((self.num_envs, 6), device=device)
+
 
         # 信息
         self.arm_vel_max_sec = torch.ones([self.num_joints]) * 1
@@ -291,6 +306,13 @@ class PiBotEnv:
 
         # 在 if_reset_data=True 的情况下，将这里新生成的随机量作为对读入状态的附加偏移
         vise_base_offset = self.vise_base_pos.clone()
+
+        # ==========================================
+        # 🌟 修改点 2：为重置的环境生成全新的零点漂移
+        # ==========================================
+        if self.if_wrench_drift_range:
+            new_drift = torch.empty((self.num_envs, 6), device=device).uniform_(-1.0, 1.0) * self.wrench_drift_range
+            self.wrench_drift = torch.where(mask_2d, new_drift, self.wrench_drift)
 
         # ==========================================
         # 物理状态重置与覆盖
@@ -494,12 +516,26 @@ class PiBotEnv:
         # 之后每步：直接一键回放计算图，CPU 实现 0 开销
         wp.capture_launch(self._mjw_graph)
 
-        self.wrench_eef_left = (self.wrench_filter_coef * self.wrench_eef_left_raw
-                                + (1 - self.wrench_filter_coef) * self.wrench_eef_left)
-        self.xwrench_eef_left = (self.wrench_filter_coef * self.xwrench_eef_left_raw
-                                 + (1 - self.wrench_filter_coef) * self.xwrench_eef_left)
+        # ==========================================
+        # 🌟 修改点 3：第一道传感器硬件滤波
+        # ==========================================
+        # 1. 读取原生纯净力觉
+        raw_wrench = self.wrench_eef_left_raw
+        raw_xwrench = self.xwrench_eef_left_raw
+        
+        # 2. 生成高频白噪声
+        white_noise_w = torch.randn((self.num_envs, 6), device=device) * self.wrench_noise_std
+        white_noise_x = torch.randn((self.num_envs, 6), device=device) * self.wrench_noise_std
+        
+        # 3. 混合真实物理力 + 零点漂移 + 高频噪声
+        noisy_raw_wrench = raw_wrench + self.wrench_drift + white_noise_w
+        noisy_raw_xwrench = raw_xwrench + self.wrench_drift + white_noise_x
+        
+        # 4. 执行第一级指数滑动滤波 (抹平尖刺，形成"有色噪声")
+        # 得到的结果直接覆盖回 self.xwrench_eef_left 供上层任务环境读取
+        self.wrench_eef_left = self.sensor_alpha * noisy_raw_wrench + (1 - self.sensor_alpha) * self.wrench_eef_left
+        self.xwrench_eef_left = self.sensor_alpha * noisy_raw_xwrench + (1 - self.sensor_alpha) * self.xwrench_eef_left
 
-        # 显示
         self.render()
 
     def load_environment_state(self, load_path):

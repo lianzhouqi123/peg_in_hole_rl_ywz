@@ -92,39 +92,59 @@ def run_ppo_training(env, ppo, buffer, config):
             value_t = ppo.get_values(obs)
 
             next_obs, reward, done, info = env.step(real_action_t)
+            time_limit_mask = info.get('time_limit', torch.zeros_like(done, dtype=torch.bool))
+            
+            # ==========================================
+            # 🌟 优化 1: 移除 time_limit_mask.any()
+            # ==========================================
+            # 相比于让 CPU-GPU 停顿同步，直接让轻量级的 Critic MLP 跑满全量 Batch 反而更快！
+            # （2048 Batch 的 3 层 MLP 推理在现代 GPU 上仅需 ~0.1ms，远快于同步浪费的时间）
+            all_next_values = ppo.get_values(next_obs)
+            time_limit_value_t = torch.where(time_limit_mask, all_next_values, torch.zeros_like(value_t))
+            
             scaled_reward = reward_scal(reward)
 
             buffer.insert(
                 obs=obs, critic_obs=obs, action=real_action_t,
-                log_prob=log_prob_t, z=z_t, value=value_t, reward=scaled_reward, done=done
+                log_prob=log_prob_t, z=z_t, value=value_t, reward=scaled_reward, done=done,
+                time_limit=time_limit_mask, time_limit_value=time_limit_value_t
             )
 
             current_episode_reward += reward
 
-            if done.any():
-                timeout_mask = done & ~info['is_success'] & ~info['ik_fail'] & ~info['drop_fail']
+            # ==========================================
+            # 🌟 优化 2: 彻底移除 if done.any(): 分支
+            # ==========================================
+            # 取消 if 判断，让下面的向量化运算无条件执行。
+            # 当 done 全为 False 时，加 0 和原位替换的开销极低，且不会打断 CUDA 流。
+            
+            timeout_mask = time_limit_mask
 
-                # 1. 记录死因 (直接使用 sum，保持在 GPU 上)
-                reset_counts[0] += info['is_success'].sum()
-                reset_counts[1] += info['ik_fail'].sum()
-                reset_counts[2] += info['drop_fail'].sum()
-                reset_counts[3] += timeout_mask.sum()
+            # 1. 记录死因 (.sum() 不加 .item()，直接在 GPU 端累加，无开销)
+            reset_counts[0] += info['is_success'].sum()
+            reset_counts[1] += info['ik_fail'].sum()
+            reset_counts[2] += info['drop_fail'].sum()
+            reset_counts[3] += timeout_mask.sum()
 
-                # 2. 🌟 核心提速：在 GPU 上累加奖励和误差，坚决不用 .cpu().tolist()！
-                epoch_done_reward_sum += current_episode_reward[done].sum()
-                if 'pos_err' in info:
-                    valid_err = torch.nan_to_num(info['pos_err'][done], nan=0.0)
-                    epoch_done_pos_err_sum += valid_err.sum()
-                
-                epoch_done_count += done.sum()
+            # ==========================================
+            # 🌟 优化 3: 用 torch.where 替代布尔索引 [done]
+            # ==========================================
+            # 彻底杜绝了动态形状导致的隐式 GPU-CPU 同步
+            epoch_done_reward_sum += torch.where(done, current_episode_reward, 0.0).sum()
+            
+            if 'pos_err' in info:
+                valid_err = torch.nan_to_num(info['pos_err'], nan=0.0)
+                epoch_done_pos_err_sum += torch.where(done, valid_err, 0.0).sum()
+            
+            epoch_done_count += done.sum()
 
-                # 3. 清零与环境重置
-                # 使用 torch.where 消除对特定索引的同步
-                current_episode_reward = torch.where(done, 0.0, current_episode_reward)
-                reward_scal.reset(done)
+            # 3. 清零与环境重置
+            current_episode_reward = torch.where(done, 0.0, current_episode_reward)
+            reward_scal.reset(done)
 
-                env.reset(if_reset_data=True, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=done)
-                next_obs = env.get_observation()
+            # 即使 done全是False，Warp/IsaacGym 底层的 reset 也会依靠掩码迅速跳过，开销极小
+            env.reset(if_reset_data=True, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=done)
+            next_obs = env.get_observation()
 
             obs = next_obs
 
@@ -173,7 +193,7 @@ def run_ppo_training(env, ppo, buffer, config):
                 # (c) 平均成功率超过底线 (如 80%)
                 if (episode > max_episodes / 3) and \
                    (avg_success_rate >= best_avg_success_rate) and \
-                   (avg_success_rate > 0.8):
+                   (avg_success_rate > 0.6):
                     
                     best_avg_success_rate = avg_success_rate
                     # 直接保存为 best 模型，覆盖上一个
