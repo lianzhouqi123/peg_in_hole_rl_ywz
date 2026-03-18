@@ -86,10 +86,10 @@ def run_ppo_training(env, ppo, buffer, config):
         epoch_done_reward_sum = torch.tensor(0.0, device=device)
         epoch_done_pos_err_sum = torch.tensor(0.0, device=device)
         epoch_done_count = torch.tensor(0, dtype=torch.long, device=device)
-
+ 
         for step in range(num_steps):
             real_action_t, log_prob_t, z_t = ppo.get_actions(obs)
-            value_t = ppo.get_values(obs)
+            value_t = ppo.get_values(obs).squeeze(-1)
 
             next_obs, reward, done, info = env.step(real_action_t)
             time_limit_mask = info.get('time_limit', torch.zeros_like(done, dtype=torch.bool))
@@ -99,7 +99,7 @@ def run_ppo_training(env, ppo, buffer, config):
             # ==========================================
             # 相比于让 CPU-GPU 停顿同步，直接让轻量级的 Critic MLP 跑满全量 Batch 反而更快！
             # （2048 Batch 的 3 层 MLP 推理在现代 GPU 上仅需 ~0.1ms，远快于同步浪费的时间）
-            all_next_values = ppo.get_values(next_obs)
+            all_next_values = ppo.get_values(next_obs).squeeze(-1)
             time_limit_value_t = torch.where(time_limit_mask, all_next_values, torch.zeros_like(value_t))
             
             scaled_reward = reward_scal(reward)
@@ -161,7 +161,7 @@ def run_ppo_training(env, ppo, buffer, config):
             avg_pos_err = float('nan')
 
         # GAE 与 更新
-        next_value_t = ppo.get_values(obs)
+        next_value_t = ppo.get_values(obs).squeeze(-1)
         buffer.compute_returns_and_advantages(next_value=next_value_t, gamma=gamma, gae_lambda=gae_lambda)
         ppo.prep_training()
         ppo.train(buffer)
