@@ -72,8 +72,14 @@ class PPO:
         # 1. 极速获取张量（此时它们还在危险的静态显存池里）
         raw_actions, raw_log_probs, raw_z = self._compiled_get_actions_core(obs, deterministic)
 
-        # 2. 🌟 【金蝉脱壳】：在编译区之外进行 clone，把数据安全地搬到动态显存中！
-        return raw_actions.clone(), raw_log_probs.clone(), raw_z.clone()
+        # 2. 🌟 【金蝉脱壳】：在编译区之外显式分配动态张量并 copy_，避免直接暴露静态缓冲
+        actions = torch.empty_like(raw_actions)
+        log_probs = torch.empty_like(raw_log_probs)
+        zs = torch.empty_like(raw_z)
+        actions.copy_(raw_actions)
+        log_probs.copy_(raw_log_probs)
+        zs.copy_(raw_z)
+        return actions, log_probs, zs
 
     def get_values(self, critic_obs):
         """
@@ -82,8 +88,10 @@ class PPO:
         # 1. 极速获取价值
         raw_values = self._compiled_get_values_core(critic_obs)
         
-        # 2. 🌟 编译区外克隆
-        return raw_values.clone()
+        # 2. 🌟 编译区外显式 copy_ 到动态张量
+        values = torch.empty_like(raw_values)
+        values.copy_(raw_values)
+        return values
 
     def evaluate_actions(self, obs, z):
         """
@@ -159,9 +167,10 @@ class PPO:
                 # ==========================================
                 # 【终极防塌补丁】：Target KL 拦截机制
                 # ==========================================
-                # 只有在这里进行极微小的 .item() 取值以触发控制流
-                if approx_kl.item() > self.target_kl:
-                    print(f"⚠️ [Epoch {epoch}] 触发 KL 早停 (KL: {approx_kl.item():.4f} > {self.target_kl})，立刻中止更新以保护网络！")
+                # 这里需要一次 host 同步来驱动早停控制流，避免重复 .item()
+                kl_value = approx_kl.item()
+                if kl_value > self.target_kl:
+                    print(f"⚠️ [Epoch {epoch}] 触发 KL 早停 (KL: {kl_value:.4f} > {self.target_kl})，立刻中止更新以保护网络！")
                     early_stop = True
                     break # 跳出当前的 mini_batch 更新循环
 

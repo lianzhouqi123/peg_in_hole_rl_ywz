@@ -44,8 +44,14 @@ train env3 和env2探索更紧的成功阈值是否有问题（在随机化下�
 
 311 Train_env4_warp_low_rdm.py 更小的观测误差，无动作延迟，无wrench_drift_range。改变了reward 测试94.0%成功率。
 312 稍大的观测误差，动作延迟=2，无wrench_drift_range。训练成功率：77%
-313 比312更大的min_lr, max_episodes=1000。
-314
+313 比312更大的min_lr, max_episodes=1000。训练成功率（_best）：72.5%
+314 加上wrench_drift_range，其他跟313一样。训练成功率：78%
+315 再跑一次313，看看什么情况。max_episodes=600。
+316 'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]) 再跑一次314，看看什么情况。max_episodes=600。训练成功率77.8%
 
 
+
+更换tcn网络
+tcn_101 63训练成功率
+tcn_102 加了1个卷积核，history_len 8->5。ppo_epoch 3->5
 

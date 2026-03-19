@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "313"
+save_file = RESULT_ROOT / "warp_train_1" / "316"
 load_file_train = None
 # load_file_train = RESULT_ROOT / "warp_train_1" / "411"
 load_name = None
@@ -103,7 +103,7 @@ config = {
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
-    'wrench_drift_range': np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
     'max_delay_steps': 2,
 }
 
