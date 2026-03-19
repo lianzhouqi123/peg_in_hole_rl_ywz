@@ -180,6 +180,8 @@ class PiBotEnv:
         self.sensordata_torch = wp.to_torch(self.mjw_data.sensordata)
         self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
         self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
+        self.site_xpos_view = self.site_xpos_torch.view(self.num_envs, -1, 3)
+        self.site_xmat_view = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)
 
         # 2. 预分配雅可比计算所需的 GPU 内存
         nv = self.mj_model.nv
@@ -209,6 +211,18 @@ class PiBotEnv:
         self._f_adr = int(self.arm.F_sensor_left_adrs[0])
         self._t_adr = int(self.arm.T_sensor_left_adrs[0])
         self._gyro_adrs = [int(adr) for adr in self.arm.base_gyro_sensor_adrs]
+        self._eef_site_id = int(self.arm.eef_site_ids[0])
+        self._grasp_site_id = int(self.arm.grasp_site_ids[0])
+        self._base_site_id = int(self.arm.base_site_ids[0])
+        self._insert_site_id = int(self.arm.insert_site_ids[0])
+        self._wrench_site_id = int(self.arm.wrench_site_left_ids[0])
+        self._left_gripper_site_id = int(self.arm.gripper_left_site_ids[0])
+        self._left_gripper_dof_active = int(self.mj_model.jnt_dofadr[
+            mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, "Left_1_Joint_gripper_left")
+        ])
+        self._left_gripper_dof_support = int(self.mj_model.jnt_dofadr[
+            mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, "Left_Support_Joint_gripper_left")
+        ])
 
         # 🚀 [新增 2]: 为 Warp 的物理引擎准备 CUDA Graph
         self._mjw_graph = None
@@ -235,8 +249,47 @@ class PiBotEnv:
             device=device,
         )
 
+        # 高频派生状态缓存，减少每步重复 property 解析与四元数转换
+        self.xpos_left_cache = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
+        self.xmat_left_cache = torch.zeros((self.num_envs, 3, 3), dtype=torch.float32, device=device)
+        self.xpose_left_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
+        self.base_xpos_left_cache = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
+        self.base_xmat_left_cache = torch.zeros((self.num_envs, 3, 3), dtype=torch.float32, device=device)
+        self.grasp_pose_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
+        self.insert_pose_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
+
         # 将你的 IK 函数编译为极致优化的 CUDA Graph 和融合 Kernel
         self.ikine_analytical_left_torch = torch.compile(self.ikine_analytical_left_torch)
+
+    def _refresh_pose_caches(self):
+        eef_pos = self.site_xpos_view[:, self._eef_site_id, :]
+        eef_mat = self.site_xmat_view[:, self._eef_site_id, :, :]
+        eef_quat = mat2quat(eef_mat)
+
+        grasp_pos = self.site_xpos_view[:, self._grasp_site_id, :]
+        grasp_mat = self.site_xmat_view[:, self._grasp_site_id, :, :]
+        grasp_quat = mat2quat(grasp_mat)
+
+        base_pos = self.site_xpos_view[:, self._base_site_id, :]
+        base_mat = self.site_xmat_view[:, self._base_site_id, :, :]
+
+        insert_pos = self.site_xpos_view[:, self._insert_site_id, :]
+        insert_mat = self.site_xmat_view[:, self._insert_site_id, :, :]
+        insert_quat = mat2quat(insert_mat)
+
+        self.xpos_left_cache.copy_(eef_pos)
+        self.xmat_left_cache.copy_(eef_mat)
+        self.xpose_left_cache[:, 0:3].copy_(eef_pos)
+        self.xpose_left_cache[:, 3:7].copy_(eef_quat)
+
+        self.base_xpos_left_cache.copy_(base_pos)
+        self.base_xmat_left_cache.copy_(base_mat)
+
+        self.grasp_pose_cache[:, 0:3].copy_(grasp_pos)
+        self.grasp_pose_cache[:, 3:7].copy_(grasp_quat)
+
+        self.insert_pose_cache[:, 0:3].copy_(insert_pos)
+        self.insert_pose_cache[:, 3:7].copy_(insert_quat)
 
     def fast_forward(self):
         """利用 Warp 原生 CUDA Graph 彻底消除 mjw.forward 的 CPU 发射开销"""
@@ -246,6 +299,7 @@ class PiBotEnv:
             self._mjw_forward_graph = wp.capture_end()
             
         wp.capture_launch(self._mjw_forward_graph)
+        self._refresh_pose_caches()
 
     def render(self):
         if self.show_mode == "show":
@@ -436,10 +490,8 @@ class PiBotEnv:
 
             self.qvel_torch[:] = torch.where(mask_2d, 0.0, self.qvel_torch)
             
-            self.ctrl_torch = wp.to_torch(self.mjw_data.ctrl)
             self.ctrl_torch[:] = torch.where(mask_2d, 0.0, self.ctrl_torch)
             
-            self.qacc_warmstart_torch = wp.to_torch(self.mjw_data.qacc_warmstart)
             self.qacc_warmstart_torch[:] = torch.where(mask_2d, 0.0, self.qacc_warmstart_torch)
 
             self.zk_controller.omega = torch.where(env_mask, 0.0, self.zk_controller.omega)
@@ -535,6 +587,7 @@ class PiBotEnv:
         # 得到的结果直接覆盖回 self.xwrench_eef_left 供上层任务环境读取
         self.wrench_eef_left = self.sensor_alpha * noisy_raw_wrench + (1 - self.sensor_alpha) * self.wrench_eef_left
         self.xwrench_eef_left = self.sensor_alpha * noisy_raw_xwrench + (1 - self.sensor_alpha) * self.xwrench_eef_left
+        self._refresh_pose_caches()
 
         self.render()
 
@@ -595,28 +648,7 @@ class PiBotEnv:
 
     @property
     def grasp_pose(self):
-        """
-        基于 MuJoCo-Warp 和 Torch 的抓取位姿提取
-        """
-        # 1. 获取 Site ID
-        site_id = self.arm.grasp_site_ids[0]
-
-        # 2. 提取位置 (xpos)
-        # Warp 映射出来的 site_xpos 通常是平铺的 [num_envs * n_sites, 3]
-        # 我们将其重塑为 [num_envs, n_sites, 3] 后取对应的 site_id
-        all_pos = self.site_xpos_torch.view(self.num_envs, -1, 3)
-        pos = all_pos[:, site_id, :]  # [num_envs, 3]
-
-        # 3. 提取旋转矩阵 (xmat)
-        # site_xmat 通常是 [num_envs * n_sites, 3, 3] 或 [num_envs * n_sites, 9]
-        all_mat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)
-        mat = all_mat[:, site_id, :, :]  # [num_envs, 3, 3]
-
-        # 4. 矩阵转四元数 (wxyz)
-        quat = mat2quat(mat)  # [num_envs, 4]
-
-        # 5. 拼接位姿 [num_envs, 7]
-        return torch.cat([pos, quat], dim=-1)
+        return self.grasp_pose_cache
 
     @property
     def stock_vel(self):
@@ -624,40 +656,23 @@ class PiBotEnv:
 
     @property
     def xpos_left(self):
-        """返回所有环境、所有末端站点的世界坐标: [nworld, 3]"""
-        # site_xpos 的原始形状通常是 [nworld, nsite, 3]
-        return self.site_xpos_torch[:, self.arm.eef_site_ids[0], :]
+        return self.xpos_left_cache
 
     @property
     def xmat_left(self):
-        """返回所有环境、所有末端站点的旋转矩阵: [nworld, 3, 3]"""
-        # site_xmat 的原始形状是 [nworld, nsite, 9]，需要 reshape
-        # 提取特定 site 并重塑为 3x3 矩阵
-        mats = self.site_xmat_torch[:, self.arm.eef_site_ids[0], :].view(self.num_envs, 3, 3)
-        return mats
+        return self.xmat_left_cache
 
     @property
     def xpose_left(self):
-        """返回所有环境、所有末端站点的位姿 (pos + quat): [nworld, 7]"""
-        pos = self.xpos_left  # [nworld, 3]
-        mat = self.xmat_left  # [nworld, 3, 3]
-
-        # 将 Batch 矩阵转换为四元数
-        # 注意：需要使用支持 Torch Batch 处理的 mat2quat
-        quat = mat2quat(mat)  # [nworld, 4]
-
-        return torch.cat([pos, quat], dim=-1)
+        return self.xpose_left_cache
 
     @property
     def base_xpos_left(self):
-        return self.site_xpos_torch[:, self.arm.base_site_ids[0], :]
+        return self.base_xpos_left_cache
 
     @property
     def base_xmat_left(self):
-        # site_xmat 的原始形状是 [nworld, nsite, 9]，需要 reshape
-        # 提取特定 site 并重塑为 3x3 矩阵
-        mats = self.site_xmat_torch[:, self.arm.base_site_ids[0], :].view(self.num_envs, 3, 3)
-        return mats
+        return self.base_xmat_left_cache
 
     @property
     def left_touch_force(self):
@@ -739,10 +754,8 @@ class PiBotEnv:
         """
         利用 mujoco-warp 底层 mjw.jac 内核计算左臂末端的 6D 空间雅可比矩阵。
         """
-        site_id = self.arm.eef_site_ids[0]
-
         # 从缓存视图中提取坐标，只做极低开销的 from_torch 包装
-        site_xpos_torch = self.site_xpos_torch[:, site_id, :].contiguous()
+        site_xpos_torch = self.site_xpos_view[:, self._eef_site_id, :].contiguous()
         point_wp = wp.from_torch(site_xpos_torch, dtype=wp.vec3)
 
         # 触发 GPU 内核，结果会直接写入已预分配的 self.jacp_wp 内存中
@@ -782,27 +795,20 @@ class PiBotEnv:
         """
         直接调用 mujoco-warp 底层的 mjw.jac 并行内核计算雅可比
         """
-        site_id = self.arm.gripper_left_site_ids[0]
-
         # 设置测试点坐标
-        site_xpos_torch = self.site_xpos_torch[:, site_id, :].contiguous()
+        site_xpos_torch = self.site_xpos_view[:, self._left_gripper_site_id, :].contiguous()
         point_wp = wp.from_torch(site_xpos_torch, dtype=wp.vec3)
 
         # 触发 GPU 内核，使用专属于夹爪的预分配 Body ID
         mjw.jac(self.mjw_model, self.mjw_data, self.jacp_wp, self.jacr_wp, point_wp, self.grp_body_wp)
 
         # 提取相关列 (复用 jacp_torch)
-        dof_active = self.mj_model.jnt_dofadr[
-            mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, "Left_1_Joint_gripper_left")]
-        dof_support = self.mj_model.jnt_dofadr[
-            mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, "Left_Support_Joint_gripper_left")]
-
-        jac_active_3d = self.jacp_torch[:, :, dof_active]
-        jac_support_3d = self.jacp_torch[:, :, dof_support]
+        jac_active_3d = self.jacp_torch[:, :, self._left_gripper_dof_active]
+        jac_support_3d = self.jacp_torch[:, :, self._left_gripper_dof_support]
         jac_true_3d = jac_active_3d - jac_support_3d
 
         # 利用缓存的旋转矩阵和预置的 z 轴张量计算投影
-        site_mat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)[:, site_id, :, :]
+        site_mat = self.site_xmat_view[:, self._left_gripper_site_id, :, :]
         close_dir = (site_mat @ self.z_axis_torch).squeeze(-1)
 
         return torch.sum(jac_true_3d * close_dir, dim=-1) * 2.0
@@ -827,8 +833,7 @@ class PiBotEnv:
 
     @property
     def xwrench_eef_left_raw(self):
-        site_id = self.arm.wrench_site_left_ids[0]
-        xmat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)[:, site_id, :, :]
+        xmat = self.site_xmat_view[:, self._wrench_site_id, :, :]
         # 🚀 同上，使用 int 切片
         F_local = self.sensordata_torch[:, self._f_adr: self._f_adr + 3]
         T_local = self.sensordata_torch[:, self._t_adr: self._t_adr + 3]
@@ -848,24 +853,4 @@ class PiBotEnv:
 
     @property
     def insert_pose(self):
-        """
-                基于 MuJoCo-Warp 和 Torch 的抓取位姿提取
-                """
-        # 1. 获取 Site ID
-        site_id = self.arm.insert_site_ids[0]
-
-        # 2. 提取位置 (xpos)
-        # Warp 映射出来的 site_xpos 通常是平铺的 [num_envs * n_sites, 3]
-        # 我们将其重塑为 [num_envs, n_sites, 3] 后取对应的 site_id
-        pos = self.site_xpos_torch[:, site_id, :]  # [num_envs, 3]
-
-        # 3. 提取旋转矩阵 (xmat)
-        # site_xmat 通常是 [num_envs * n_sites, 3, 3] 或 [num_envs * n_sites, 9]
-        all_mat = self.site_xmat_torch.view(self.num_envs, -1, 3, 3)
-        mat = all_mat[:, site_id, :, :]  # [num_envs, 3, 3]
-
-        # 4. 矩阵转四元数 (wxyz)
-        quat = mat2quat(mat)  # [num_envs, 4]
-
-        # 5. 拼接位姿 [num_envs, 7]
-        return torch.cat([pos, quat], dim=-1)
+        return self.insert_pose_cache
