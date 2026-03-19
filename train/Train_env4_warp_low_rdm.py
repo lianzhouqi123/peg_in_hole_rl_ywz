@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置 (建议新建一个专门存 warp 结果的文件夹)
-save_file = RESULT_ROOT / "warp_train_1" / "315"
+save_file = RESULT_ROOT / "warp_train_1" / "316"
 load_file_train = None
 # load_file_train = RESULT_ROOT / "warp_train_1" / "411"
 load_name = None
