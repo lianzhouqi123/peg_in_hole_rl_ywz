@@ -349,6 +349,8 @@
         <touch name="vise_back_touch" site="vise_back_site" />
         <touch name="vise_surface_front_touch" site="vise_surface_front_site" />
         <touch name="vise_surface_back_touch" site="vise_surface_back_site" />
+        <gyro name="eef_gyro_left" site="end_effector_left"/>
+        <velocimeter name="eef_vel_left" site="end_effector_left"/>
     </sensor>
 
 </mujoco>
