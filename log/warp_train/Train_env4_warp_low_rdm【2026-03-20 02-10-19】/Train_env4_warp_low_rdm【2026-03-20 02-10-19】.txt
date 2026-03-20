@@ -1,3 +1,65 @@
+训练完成
+#########################################################################
+
+训练使用的文件（内容可能在后续训练中修改，文件名仅供参考）
+
+demo_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/train/Train_env4_warp_low_rdm.py
+train_env_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/envs/pibot_rl/env4_warp_low_rdm.py
+network_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/NN/nn1.py
+policy_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/PPO/Policy.py
+Buffer_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/Buffer/buffer2.py
+runner_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/DRL_utils/runner/runner_env1_warp.py
+init_model_file_path : None
+save_file_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/result/warp_train_1/317
+
+#########################################################################
+
+训练使用的超参数
+
+num_envs : 2048
+obs_dim : 90
+action_dim : 12
+action_max : None
+hidden_dim : 256
+num_steps : 512
+step_max : 500
+ppo_epoch : 3
+mini_batch_size : 131072
+actor_lr : 0.0001
+critic_lr : 0.0003
+gamma : 0.99
+gae_lambda : 0.95
+min_lr : 3e-05
+entropy_coef : 0.001
+target_kl : 0.02
+max_episodes : 600
+save_freq : 10000
+save_dir : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/result/warp_train_1/317
+env_load_path : /home/yinwz4/vscode_project/peg_in_hole_rl_ywz/result/demo_grasp_stock_left_warp/state_pre_put_warp_5cm_base_stock_rdm_1e5.pt
+sensor_alpha : 0.45
+ctrl_alpha : 0.12
+if_vise_open_rdm : False
+if_vise_base_rdm : True
+vise_base_pos_range : [[-0.01        0.01      ]
+ [-0.01        0.01      ]
+ [-0.08726646  0.08726646]]
+noise_v_linear : 0.01
+noise_v_angular : 0.05
+obs_noise_range : 0.001
+camera_jitter_pos : 0.0001
+obs_ori_noise_range : 0.01
+camera_jitter_ori : 0.001
+wrench_noise_std : [0.5  0.5  0.5  0.02 0.02 0.02]
+wrench_drift_range : [1.   1.   1.   0.05 0.05 0.05]
+max_delay_steps : 2
+action_range : (array([-5.e-02, -5.e-02, -5.e-02, -5.e-02, -5.e-02, -5.e-02,  1.e+02,
+        1.e+02,  1.e+02,  1.e+02,  1.e+02,  1.e+02], dtype=float32), array([5.e-02, 5.e-02, 5.e-02, 5.e-02, 5.e-02, 5.e-02, 3.e+02, 3.e+02,
+       3.e+02, 3.e+02, 3.e+02, 3.e+02], dtype=float32))
+
+#########################################################################
+
+环境源码：/home/yinwz4/vscode_project/peg_in_hole_rl_ywz/developsuit/envs/pibot_rl/env4_warp_low_rdm.py
+
 import torch
 import numpy as np
 import mujoco_warp as mjw
@@ -15,12 +77,8 @@ class CartesianAdmittanceControllerWarp:
         # 将物理参数扩展至 [num_envs, 6] 进行批量计算
         self.Md = torch.tensor([3.0, 3.0, 3.0, 2.0, 2.0, 2.0], device=device).expand(num_envs, 6)
         self.Md_inv = 1.0 / self.Md
-        self.default_Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device)
-        self.default_Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device)
-        self.Dd = torch.empty((num_envs, 6), device=device)
-        self.Kd = torch.empty((num_envs, 6), device=device)
-        self.Dd.copy_(self.default_Dd.unsqueeze(0))
-        self.Kd.copy_(self.default_Kd.unsqueeze(0))
+        self.Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device).expand(num_envs, 6).clone()
+        self.Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device).expand(num_envs, 6).clone()
 
         self.x_c = torch.zeros((num_envs, 6), device=device)
         self.x_c_dot = torch.zeros((num_envs, 6), device=device)
@@ -39,18 +97,17 @@ class CartesianAdmittanceControllerWarp:
         self.x_c_dot[:, 3:6] = torch.clamp(self.x_c_dot[:, 3:6], -1.0, 1.0)
 
         self.x_c += self.x_c_dot * self.dt
-        return self.x_c
+        return self.x_c.clone()
 
     def reset(self):
         self.x_c.zero_()
         self.x_c_dot.zero_()
 
 
-class EnvTcn1(PiBotEnv):
+class Env4Warp(PiBotEnv):
     def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, config={}):
         # 初始化基类 Warp 环境
         self.config = config
-        self.history_len = self.config.get('history_len', 5)
         self.noise_v_linear = self.config.get("noise_v_linear", 0.005)
         self.noise_v_angular =self.config.get("noise_v_angular", 0.01)
         super().__init__(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control, config=self.config)
@@ -85,20 +142,24 @@ class EnvTcn1(PiBotEnv):
         self.fd_tensor = torch.full((self.num_envs,), self.fd_grp, dtype=torch.float32, device=device)
 
         # ==========================================
-        # RL 维度与历史堆叠 (Frame Stacking)
+        # 【修改】RL 维度与历史堆叠 (Frame Stacking)
         # ==========================================
-        self.kin_obs_dim = 12
-        self.force_obs_dim = 6
-        self.single_obs_dim = self.kin_obs_dim + self.force_obs_dim # 🌟 恢复为 18 维 (12维运动学 + 6维力)
-        self.obs_dim = self.single_obs_dim * self.history_len # 90
+        self.history_len = 5 # 记录过去 5 步的数据
+        self.single_obs_dim = 18 # 单帧数据的维度
+        self.obs_dim = self.single_obs_dim * self.history_len # 总观测维度变为 90
         self.action_dim = 12
 
+        # 预分配历史记录 Buffer [num_envs, 5, 18]
         self.obs_history = torch.zeros((self.num_envs, self.history_len, self.single_obs_dim), dtype=torch.float32, device=device)
 
-        # 🌟 恢复所有的缩放系数
+        # 预分配在 GPU 上的归一化系数
+        # 位置误差 (m): 放大 10 倍
         self.scale_pos = torch.tensor(10.0, dtype=torch.float32, device=device)
+        # 姿态误差 (rad): 放大 10 倍 
         self.scale_ori = torch.tensor(10.0, dtype=torch.float32, device=device)
+        # 速度 (m/s, rad/s): 线速度放大 2 倍，角速度不变
         self.scale_vel = torch.tensor([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=torch.float32, device=device)
+        # 力觉 (N, Nm): 🚨 最关键！接触力除以 50，力矩除以 2
         self.scale_wrench = torch.tensor([1/50.0, 1/50.0, 1/50.0, 1/2.0, 1/2.0, 1/2.0], dtype=torch.float32, device=device)
 
         # 保持与 Numpy 一致的数据范围，由神经网络层面上转换
@@ -126,7 +187,6 @@ class EnvTcn1(PiBotEnv):
         
         # 预先分配好一块静态显存，用来存 2048 个环境各自的固定偏差
         self.obs_pos_noise = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
-        self.xwrench_clean_cache = torch.zeros((self.num_envs, 6), dtype=torch.float32, device=device)
 
         # ==========================================
         # 🌟 Sim-to-Real 域随机化：F/T 传感器与动作延迟
@@ -142,25 +202,8 @@ class EnvTcn1(PiBotEnv):
         # 每个环境各自的实际延迟步数
         self.delay_steps = torch.zeros(self.num_envs, dtype=torch.long, device=device)
 
-        # 预分配工作缓冲区，尽量用 copy_ 替代高频 clone()
-        self.target_joints_buf = torch.empty_like(self.arm_qpos)
-        self.prev_xd_buf = torch.empty_like(self.xd)
-        self.prev_dxd_buf = torch.empty_like(self.dxd)
-        self.prev_dxd_filtered_buf = torch.empty_like(self.dxd_filtered)
-        self.prev_dxd_prev_buf = torch.empty_like(self.dxd_prev)
-        self.prev_xc_buf = torch.empty_like(self.eef_dn_controller.x_c)
-        self.prev_xc_dot_buf = torch.empty_like(self.eef_dn_controller.x_c_dot)
-        self.prev_Kd_buf = torch.empty_like(self.eef_dn_controller.Kd)
-        self.prev_Dd_buf = torch.empty_like(self.eef_dn_controller.Dd)
-        self.obs_history_shift_buf = torch.empty((self.num_envs, self.history_len - 1, self.single_obs_dim), dtype=torch.float32, device=device)
-        self.action_history_shift_buf = torch.empty((self.num_envs, self.max_delay_steps, self.action_dim), dtype=torch.float32, device=device)
-
         self.get_reward = torch.compile(self.get_reward)
         self._get_single_frame = torch.compile(self._get_single_frame)
-
-    def _refresh_wrench_clean_cache(self):
-        self.xwrench_clean_cache.copy_(self.wrench_bias)
-        self.xwrench_clean_cache.sub_(self.xwrench_eef_left)
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
         is_global_reset = env_mask is None
@@ -172,7 +215,6 @@ class EnvTcn1(PiBotEnv):
 
         # 1. 调基类，重置底层物理状态 (基类必须保留最后的 self.fast_forward())
         super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
-        self._refresh_wrench_clean_cache()
 
         # --- 2. RL 相关的观测与控制器重置 (全量计算 + 掩码覆盖) ---
         pos = self.xpose_left[:, 0:3]
@@ -184,8 +226,10 @@ class EnvTcn1(PiBotEnv):
         self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
         self.eef_dn_controller.x_c = torch.where(mask_2d, new_xd, self.eef_dn_controller.x_c)
 
-        self.eef_dn_controller.Kd = torch.where(mask_2d, self.eef_dn_controller.default_Kd, self.eef_dn_controller.Kd)
-        self.eef_dn_controller.Dd = torch.where(mask_2d, self.eef_dn_controller.default_Dd, self.eef_dn_controller.Dd)
+        default_Kd = torch.tensor([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], device=device)
+        default_Dd = torch.tensor([300.0, 300.0, 300.0, 250.0, 250.0, 250.0], device=device)
+        self.eef_dn_controller.Kd = torch.where(mask_2d, default_Kd, self.eef_dn_controller.Kd)
+        self.eef_dn_controller.Dd = torch.where(mask_2d, default_Dd, self.eef_dn_controller.Dd)
 
         # ==========================================
         # 🌟 3. 刷新标定视觉误差 (蒙眼大法)
@@ -260,9 +304,8 @@ class EnvTcn1(PiBotEnv):
             self.wrench_bias.zero_()
             for _ in range(10):
                 self.step_physics_only()
-                self.wrench_bias += self.xwrench_eef_left_raw
+                self.wrench_bias += self.xwrench_eef_left_raw.clone()
             self.wrench_bias /= 10.0
-            self._refresh_wrench_clean_cache()
 
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
@@ -287,10 +330,9 @@ class EnvTcn1(PiBotEnv):
 
     def step_physics_only(self):
         """执行一个不含 RL 逻辑的纯物理控制步用于初始化"""
-        self.target_joints_buf.copy_(self.arm_qpos)
-        self.touch_ctrl(self.target_joints_buf, self.de_tensor, self.fd_tensor)
+        target_joints = self.arm_qpos.clone()
+        self.touch_ctrl(target_joints, self.de_tensor, self.fd_tensor)
         self.physics_step()
-        self._refresh_wrench_clean_cache()
 
     def step(self, action, if_change_k=True):
         is_numpy = isinstance(action, np.ndarray)
@@ -304,9 +346,7 @@ class EnvTcn1(PiBotEnv):
         # 🌟 动作延迟模拟：历史队列偏移
         # ==========================================
         # 将历史动作向右平移 (抛弃最老的，腾出索引 0)
-        if self.max_delay_steps > 0:
-            self.action_history_shift_buf.copy_(self.action_history[:, :-1])
-            self.action_history[:, 1:].copy_(self.action_history_shift_buf)
+        self.action_history[:, 1:] = self.action_history[:, :-1].clone()
         # 把最新动作放入索引 0
         self.action_history[:, 0] = action 
 
@@ -320,26 +360,17 @@ class EnvTcn1(PiBotEnv):
 
         self.dxd_filtered = self.alpha * dxd + (1 - self.alpha) * self.dxd_filtered
         ddxd = (self.dxd_filtered - self.dxd_prev) / self.timestep_control
-        self.dxd_prev.copy_(self.dxd_filtered)
+        self.dxd_prev = self.dxd_filtered.clone()
 
         # 🌟 修复 1：缓存滤波器的状态，防止“坏动量”残留
-        self.prev_xd_buf.copy_(self.xd)
-        self.prev_dxd_buf.copy_(self.dxd)
-        self.prev_dxd_filtered_buf.copy_(self.dxd_filtered)
-        self.prev_dxd_prev_buf.copy_(self.dxd_prev)
-        self.prev_xc_buf.copy_(self.eef_dn_controller.x_c)
-        self.prev_xc_dot_buf.copy_(self.eef_dn_controller.x_c_dot)
-        self.prev_Kd_buf.copy_(self.eef_dn_controller.Kd)
-        self.prev_Dd_buf.copy_(self.eef_dn_controller.Dd)
-
-        prev_xd = self.prev_xd_buf
-        prev_dxd = self.prev_dxd_buf
-        prev_dxd_filtered = self.prev_dxd_filtered_buf
-        prev_dxd_prev = self.prev_dxd_prev_buf
-        prev_xc = self.prev_xc_buf
-        prev_xc_dot = self.prev_xc_dot_buf
-        prev_Kd = self.prev_Kd_buf
-        prev_Dd = self.prev_Dd_buf
+        prev_xd = self.xd.clone()
+        prev_dxd = self.dxd.clone()
+        prev_dxd_filtered = self.dxd_filtered.clone()  # 【新增这一行】
+        prev_dxd_prev = self.dxd_prev.clone()          # 【新增这一行】
+        prev_xc = self.eef_dn_controller.x_c.clone()
+        prev_xc_dot = self.eef_dn_controller.x_c_dot.clone()
+        prev_Kd = self.eef_dn_controller.Kd.clone()
+        prev_Dd = self.eef_dn_controller.Dd.clone()
 
         self.xd = self.xd + self.dxd * self.timestep_control
         self.dxd = dxd
@@ -400,7 +431,6 @@ class EnvTcn1(PiBotEnv):
         self.touch_ctrl(target_joints, self.de_tensor, self.fd_tensor)
 
         self.physics_step()
-        self._refresh_wrench_clean_cache()
 
         # ==========================================
         # 【性能优化 2 核心】：打破无限死亡重启循环！
@@ -414,8 +444,7 @@ class EnvTcn1(PiBotEnv):
         # ==========================================
         current_frame = self._get_single_frame()
         # 所有旧数据向左移一位 (t-4 <- t-3, t-3 <- t-2 ...)
-        self.obs_history_shift_buf.copy_(self.obs_history[:, 1:])
-        self.obs_history[:, :-1].copy_(self.obs_history_shift_buf)
+        self.obs_history[:, :-1] = self.obs_history[:, 1:].clone()
         # 最新的一帧放到最右侧
         self.obs_history[:, -1] = current_frame
 
@@ -579,9 +608,9 @@ class EnvTcn1(PiBotEnv):
         # ==========================================
         # 5. 状态更新与奖励合并
         # ==========================================
-        self.prev_err_z.copy_(err_z)
-        self.prev_pos_err.copy_(pos_err)
-        self.prev_ori_err.copy_(ori_err)
+        self.prev_err_z = err_z.clone()
+        self.prev_pos_err = pos_err.clone()
+        self.prev_ori_err = ori_err.clone()
 
         reward = r_pos_progress + r_ori_progress + r_force_penalty + r_success + self.r_step_tensor + r_depth_progress
 
@@ -601,4 +630,8 @@ class EnvTcn1(PiBotEnv):
     
     @property
     def xwrench_clean(self):
-        return self.xwrench_clean_cache
+        return - (self.xwrench_eef_left - self.wrench_bias)
+
+
+#########################################################################
+

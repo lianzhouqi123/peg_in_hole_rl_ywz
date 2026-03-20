@@ -75,11 +75,11 @@ config = {
     'critic_lr': 3e-4,
     'gamma': 0.99,
     'gae_lambda': 0.95,
-    'min_lr': 1e-5,
+    'min_lr': 5e-5,
     'entropy_coef': 5e-3,
     'target_kl': 0.02,
 
-    'max_episodes': 600,
+    'max_episodes': 400,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -91,11 +91,11 @@ config = {
     'if_vise_base_rdm': True,
     'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.01,
-    "noise_v_angular": 0.05, 
+    "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.003,  
-    'camera_jitter_pos': 0.0001,  
-    'obs_ori_noise_range': 0.03,
+    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
+    'camera_jitter_pos': 0.0001,  # 每步都施加
+    'obs_ori_noise_range': 0.01,
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),

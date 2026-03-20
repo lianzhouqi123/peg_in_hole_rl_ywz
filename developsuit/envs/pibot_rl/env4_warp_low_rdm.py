@@ -540,8 +540,8 @@ class Env4Warp(PiBotEnv):
         # 🌟 强效诱导 (防刷分版)：
         # 新增 is_close_z: 假设虎钳的槽深 4 厘米。只有降到 0.04 以内才激活深度奖励。
         # 这样它无法在空中左右横跳刷分；而在槽内横跳会撞墙扣分。
-        is_close_z = err_z < 0.05  # 可根据你虎钳的真实深度微调这个值
-        r_depth_progress = 500.0 * (self.prev_err_z - err_z) * (is_y_aligned & is_x_in_slot & is_close_z).float()
+        is_close_z = err_z < 0.08  # 可根据你虎钳的真实深度微调这个值
+        r_depth_progress = 1000.0 * (self.prev_err_z - err_z) * (is_y_aligned & is_x_in_slot & is_close_z).float()
 
         # ==========================================
         # 5. 状态更新与奖励合并
