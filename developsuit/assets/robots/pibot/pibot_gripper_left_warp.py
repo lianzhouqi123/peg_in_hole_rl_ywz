@@ -126,6 +126,16 @@ class PiBot_left_warp:
         self.T_sensor_left_adrs = [self._find_sensor_adr(sid) for sid in self.T_sensor_left_ids]
         self.T_sensor_left_adrs = torch.tensor(self.T_sensor_left_adrs, dtype=torch.long, device=device)
 
+        eef_gyro_names = ["eef_gyro_left"]
+        self.eef_gyro_sensor_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SENSOR, eef_gyro_names)
+        self.eef_gyro_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.eef_gyro_sensor_ids]
+        self.eef_gyro_sensor_adrs = torch.tensor(self.eef_gyro_sensor_adrs, dtype=torch.long, device=device)
+
+        eef_vel_names = ["eef_vel_left"]
+        self.eef_vel_sensor_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SENSOR, eef_vel_names)
+        self.eef_vel_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.eef_vel_sensor_ids]
+        self.eef_vel_sensor_adrs = torch.tensor(self.eef_vel_sensor_adrs, dtype=torch.long, device=device)
+
         vise_touch_names = ["vise_front_touch", "vise_back_touch"]
         self.vise_touch_sensor_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SENSOR, vise_touch_names)
         self.vise_touch_sensor_adrs = [self._find_sensor_adr(sid) for sid in self.vise_touch_sensor_ids]

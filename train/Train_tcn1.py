@@ -39,7 +39,7 @@ run_mode = "train"
 run_mode = "test"
 
 # 路径设置
-load_file_test = RESULT_ROOT / "warp_train_tcn" / "201"
+load_file_test = RESULT_ROOT / "warp_train_tcn" / "211"
 # load_name = None
 load_name = "_best"
 # env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"

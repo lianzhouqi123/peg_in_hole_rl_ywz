@@ -76,9 +76,9 @@ config = {
     'critic_lr': 1e-4,
     'gamma': 0.99,
     'gae_lambda': 0.95,
-    'min_lr': 3e-5,
-    'entropy_coef': 3e-3,
-    'target_kl': 0.05,
+    'min_lr': 3e-6,
+    'entropy_coef': 1e-4,
+    'target_kl': 0.03,
 
     'max_episodes': 200,
     'save_freq': 10000,
