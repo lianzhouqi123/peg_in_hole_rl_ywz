@@ -28,8 +28,8 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_rl.env_warp_tcn1_1 import EnvTcn1 as Env
-from developsuit.DRL_utils.NN.TCN_nn import ActorNetwork, PPOValueNetwork
+from developsuit.envs.pibot_rl.env_warp_tcn1 import EnvTcn1 as Env
+from developsuit.DRL_utils.NN.TCN_nn3 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer_tcn import PPOBufferWarp
 from developsuit.DRL_utils.runner.runner_tcn_warp import run_ppo_training
@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_tcn" / "103"
+save_file = RESULT_ROOT / "warp_train_tcn" / "301"
 load_file_train = None
 load_name = None
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
@@ -76,10 +76,10 @@ config = {
     'gamma': 0.99,
     'gae_lambda': 0.95,
     'min_lr': 3e-5,
-    'entropy_coef': 5e-3,
+    'entropy_coef': 3e-3,
     'target_kl': 0.02,
 
-    'max_episodes': 600,
+    'max_episodes': 300,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -91,10 +91,10 @@ config = {
     'if_vise_base_rdm': True,
     'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.01,
-    "noise_v_angular": 0.05, 
+    "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.001,  
-    'camera_jitter_pos': 0.0001,  
+    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
+    'camera_jitter_pos': 0.0001,  # 每步都施加
     'obs_ori_noise_range': 0.01,
     'camera_jitter_ori': 0.001,
 

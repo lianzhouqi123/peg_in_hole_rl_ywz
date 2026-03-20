@@ -16,10 +16,11 @@ def update_linear_schedule(optimizer, epoch, total_num_epochs, initial_lr, min_l
 
 
 class PPO:
-    def __init__(self, actor, critic, actor_lr, critic_lr, ppo_epoch, mini_batch_size, entropy_coef=1e-3, target_kl=0.015, device="cpu", seed=None):
+    def __init__(self, actor, critic, actor_lr, critic_lr, ppo_epoch, mini_batch_size, entropy_coef=1e-3, target_kl=0.015, device="cpu", seed=None, use_compile=True):
         self.device = device
         self.actor_lr = actor_lr
         self.critic_lr = critic_lr
+        self.use_compile = use_compile
 
         # 网络在初始化时应该已经在外部被放到了 device 上 (我们在 nn1.py 里写了 self.to(device))
         self.actor = actor
@@ -69,8 +70,12 @@ class PPO:
         if obs.dim() == 1:
             obs = obs.unsqueeze(0)
 
-        # 1. 极速获取张量（此时它们还在危险的静态显存池里）
-        raw_actions, raw_log_probs, raw_z = self._compiled_get_actions_core(obs, deterministic)
+        # 测试或调试阶段可关闭 compile，避开 Triton / CUDA 链接依赖。
+        if self.use_compile:
+            raw_actions, raw_log_probs, raw_z = self._compiled_get_actions_core(obs, deterministic)
+        else:
+            with torch.no_grad():
+                raw_actions, raw_log_probs, raw_z = self.actor(obs, deterministic)
 
         # 2. 🌟 【金蝉脱壳】：在编译区之外显式分配动态张量并 copy_，避免直接暴露静态缓冲
         actions = torch.empty_like(raw_actions)
@@ -85,8 +90,11 @@ class PPO:
         """
         获取状态价值。
         """
-        # 1. 极速获取价值
-        raw_values = self._compiled_get_values_core(critic_obs)
+        if self.use_compile:
+            raw_values = self._compiled_get_values_core(critic_obs)
+        else:
+            with torch.no_grad():
+                raw_values = self.critic(critic_obs)
         
         # 2. 🌟 编译区外显式 copy_ 到动态张量
         values = torch.empty_like(raw_values)

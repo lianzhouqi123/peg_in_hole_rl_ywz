@@ -46,12 +46,21 @@ train env3 和env2探索更紧的成功阈值是否有问题（在随机化下�
 312 稍大的观测误差，动作延迟=2，无wrench_drift_range。训练成功率：77%
 313 比312更大的min_lr, max_episodes=1000。训练成功率（_best）：72.5%
 314 加上wrench_drift_range，其他跟313一样。训练成功率：78%
-315 再跑一次313，看看什么情况。max_episodes=600。
+315 再跑一次313，看看什么情况。max_episodes=600。训练成功率81.1%
 316 'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]) 再跑一次314，看看什么情况。max_episodes=600。训练成功率77.8%
+
+317 与tcn_103对应，更小的obs_noise_range。训练成功率83%
 
 
 
 更换tcn网络
 tcn_101 63训练成功率
-tcn_102 加了1个卷积核，history_len 8->5。ppo_epoch 3->5
+tcn_102 加了1个卷积核，history_len 8->5。ppo_epoch 3->5  训练成功率67.8%，300回合即收敛
+tcn_103 obs_noise_range 0.003->0.001 训练成功率82.3%。263回合到达，但后续一直报KL过大，无法继续训练。
+tcn_104 调小min_lr 5e-5->3e-5, entropy_coef 5e-3->3e-3,重新训103模式。训练成功率81.7%
+
+tcn_201 将位置信息也放到tcn中（Tcn_nn2.py）,参数同tcn_104。 200-250回合收敛 训练及测试成功率95.4%
+tcn_211 在201基础上课程学习，提高噪音obs_noise_range 0.001->0.003，obs_ori_noise_range 0.01->0.02
+
+tcn_301 10x的网络仅取最后一回合位置信息进行晚期融合，这里将5个回合的展平一起晚期融合
 
