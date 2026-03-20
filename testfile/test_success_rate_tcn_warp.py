@@ -57,7 +57,7 @@ config = {
     'hidden_dim': 256,
     
     # 环境随机化配置 (务必与训练时保持一致，以验证真正的鲁棒性)
-    'step_max': 500,
+    'step_max': 2000,
     
     'sensor_alpha': 0.45,
     'ctrl_alpha': 0.12,
@@ -68,9 +68,9 @@ config = {
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.02,
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),

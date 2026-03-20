@@ -211,6 +211,8 @@ class PiBotEnv:
         self._f_adr = int(self.arm.F_sensor_left_adrs[0])
         self._t_adr = int(self.arm.T_sensor_left_adrs[0])
         self._gyro_adrs = [int(adr) for adr in self.arm.base_gyro_sensor_adrs]
+        self._eef_gyro_adrs = [int(adr) for adr in self.arm.eef_gyro_sensor_adrs]
+        self._eef_vel_adrs = [int(adr) for adr in self.arm.eef_vel_sensor_adrs]
         self._eef_site_id = int(self.arm.eef_site_ids[0])
         self._grasp_site_id = int(self.arm.grasp_site_ids[0])
         self._base_site_id = int(self.arm.base_site_ids[0])
@@ -251,6 +253,7 @@ class PiBotEnv:
 
         # 高频派生状态缓存，减少每步重复 property 解析与四元数转换
         self.xpos_left_cache = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
+        self.xvel_left_cache = torch.zeros((self.num_envs, 6), dtype=torch.float32, device=device)
         self.xmat_left_cache = torch.zeros((self.num_envs, 3, 3), dtype=torch.float32, device=device)
         self.xpose_left_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
         self.base_xpos_left_cache = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
@@ -290,6 +293,28 @@ class PiBotEnv:
 
         self.insert_pose_cache[:, 0:3].copy_(insert_pos)
         self.insert_pose_cache[:, 3:7].copy_(insert_quat)
+
+        # ==========================================
+        # 🌟 新增：Sensor 速度的批量坐标系转换 (局部 -> 世界)
+        # ==========================================
+        # 1. 提取局部坐标系下的线速度与角速度 [num_envs, 3]
+        local_linvel = torch.stack([
+            self.sensordata_torch[:, adr: adr + 3] for adr in self._eef_vel_adrs
+        ], dim=1).squeeze(1) 
+        
+        local_angvel = torch.stack([
+            self.sensordata_torch[:, adr: adr + 3] for adr in self._eef_gyro_adrs
+        ], dim=1).squeeze(1)
+
+        # 2. 使用 torch.bmm (Batch Matrix-Matrix Product) 转换到世界坐标系
+        # eef_mat 形状: [num_envs, 3, 3]
+        # local_linvel.unsqueeze(-1) 形状: [num_envs, 3, 1]
+        world_linvel = torch.bmm(eef_mat, local_linvel.unsqueeze(-1)).squeeze(-1) # [num_envs, 3]
+        world_angvel = torch.bmm(eef_mat, local_angvel.unsqueeze(-1)).squeeze(-1) # [num_envs, 3]
+
+        # 3. 写入缓存
+        self.xvel_left_cache[:, 0:3].copy_(world_linvel)
+        self.xvel_left_cache[:, 3:6].copy_(world_angvel)
 
     def fast_forward(self):
         """利用 Warp 原生 CUDA Graph 彻底消除 mjw.forward 的 CPU 发射开销"""
@@ -657,6 +682,21 @@ class PiBotEnv:
     @property
     def xpos_left(self):
         return self.xpos_left_cache
+    
+    @property
+    def xvel_left(self):
+        # 包含了 [num_envs, 6] 的完整速度
+        return self.xvel_left_cache
+
+    @property
+    def eef_linvel(self):
+        # 世界坐标系绝对线速度 [num_envs, 3]
+        return self.xvel_left_cache[:, 0:3]
+    
+    @property
+    def eef_omega(self):
+        # 世界坐标系绝对角速度 [num_envs, 3]
+        return self.xvel_left_cache[:, 3:6]
 
     @property
     def xmat_left(self):
