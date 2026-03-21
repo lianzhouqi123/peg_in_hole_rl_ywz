@@ -109,7 +109,7 @@ class EnvTcnHf2(PiBotEnv):
         self.action_range = (action_min, action_max)
 
         self.penalty_tensor = torch.tensor(-300.0, dtype=torch.float32, device=device)
-        self.r_step_tensor = torch.tensor(-0.05, dtype=torch.float32, device=device)
+        self.r_step_tensor = torch.tensor(-0.25, dtype=torch.float32, device=device)
         self.prev_err_z = torch.zeros(num_envs, dtype=torch.float32, device=device)
 
         # 噪声参数
@@ -489,7 +489,7 @@ class EnvTcnHf2(PiBotEnv):
         force_eef_norm = torch.norm(self.xwrench_clean, dim=-1)
 
         # 只对 XY 平面距离给位置引力，让策略先学会平面找孔，再由深度奖励处理 Z 轴插入。
-        r_xy_progress = 200.0 * (prev_dist_xy - curr_dist_xy) / self.rl_micro_steps
+        r_xy_progress = 80.0 * (prev_dist_xy - curr_dist_xy)
 
         # 动态接触力阈值 (越靠近洞口，允许的摩擦力越大)
         dynamic_force_threshold = 15.0 + 30.0 * torch.clamp(1.0 - (curr_dist_xy / 0.05), min=0.0, max=1.0)
@@ -501,7 +501,7 @@ class EnvTcnHf2(PiBotEnv):
         # 当 XY 距离小于 2cm 时，说明已经在洞口边缘了，此时猛烈奖励姿态对齐！
         is_near_hole = (curr_dist_xy < 0.02).float()
         # 基础给 10 分，如果在洞口边缘，再暴增 30 分的权重，逼迫它旋转！
-        dynamic_ori_coef = (30.0 + 100.0 * is_near_hole) / self.rl_micro_steps
+        dynamic_ori_coef = (20.0 + 40.0 * is_near_hole)
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
         # 稍微减轻初期的接触力惩罚，防止它过度害怕
@@ -527,18 +527,30 @@ class EnvTcnHf2(PiBotEnv):
         # 1) 远离孔口时，给一个小系数的下压引导，补回原 3D 距离奖励里缺失的 z 向驱动力。
         # 2) 接近孔口且 XY 对齐后，继续使用大系数深度奖励，专门鼓励真正插入。
         is_far_z = err_z > 0.08
-        r_z_approach = 100.0 * (self.prev_err_z - err_z) * is_far_z.float() / self.rl_micro_steps
+        r_z_approach = 40.0 * (self.prev_err_z - err_z) * is_far_z.float()
 
         # 🌟 强效诱导 (防刷分版)：
         # 之前要求 is_x_in_slot (0.003m) 太严苛了，导致倒角边缘毫无奖励
         # 放宽判定，只要在倒角范围内 (比如 1.5cm)，深度下降就给分！
-        is_in_chamfer = (err_x < 0.01) & (err_y < 0.01)
+        is_in_chamfer = (err_x < 0.015) & (err_y < 0.015)
         is_close_z = err_z < 0.08 
         
         # 深度奖励不再是 0 和 1 的突变，而是在倒角内都能拿到，越往中心走拿得越稳
-        r_depth_insert = 1000.0 * (self.prev_err_z - err_z) * (is_in_chamfer & is_close_z).float() / self.rl_micro_steps
+        r_depth_insert = 200.0 * (self.prev_err_z - err_z) * (is_in_chamfer & is_close_z).float()
 
         r_depth_progress = r_z_approach + r_depth_insert
+
+        # ==========================================
+        # 🌟 核心修改 2：加入无情的“反卡死 (Anti-Stuck)”电击惩罚
+        # ==========================================
+        # 计算当前末端的真实绝对速度
+        current_vel_norm = torch.norm(self.eef_dn_controller.x_c_dot[:, 0:3], dim=-1)
+        
+        # 判据：如果还没插到底 (err_z > 0.01)，且速度几乎静止 (< 0.005m/s)
+        is_stuck = (err_z > 0.04) & (current_vel_norm < 0.005)
+        
+        # 只要你敢卡在边缘装死，每步扣 2 分！逼迫网络左右扭动！
+        r_stuck_penalty = -2.0 * is_stuck.float()
 
         # ==========================================
         # 5. 状态更新与奖励合并
@@ -548,7 +560,7 @@ class EnvTcnHf2(PiBotEnv):
         self.prev_pos_err.copy_(pos_err)
         self.prev_ori_err.copy_(ori_err)
 
-        reward = r_xy_progress + r_ori_progress + r_force_penalty + r_success + self.r_step_tensor + r_depth_progress
+        reward = r_xy_progress + r_ori_progress + r_force_penalty + r_success + self.r_step_tensor + r_depth_progress + r_stuck_penalty
 
         # 加上硬截断，防止单步优势爆炸
         reward = torch.clamp(reward, min=-100.0, max=400.0)

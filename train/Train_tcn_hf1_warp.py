@@ -71,15 +71,15 @@ config = {
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
 
     # 学习率保持平稳
-    'actor_lr': 0.5e-4,
-    'critic_lr': 1.5e-4,
+    'actor_lr': 1e-4,
+    'critic_lr': 3e-4,
     'gamma': 0.96,
     'gae_lambda': 0.95,
     'min_lr': 3e-5,
-    'entropy_coef': 8e-3,
-    'target_kl': 0.08,
+    'entropy_coef': 3e-3,
+    'target_kl': 0.05,
 
-    'max_episodes': 400,
+    'max_episodes': 200,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -102,7 +102,7 @@ config = {
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
     'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
-    'max_delay_steps': 2,
+    'max_delay_steps': 1,
 }
 
 def main():
