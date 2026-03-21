@@ -26,8 +26,10 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # 导入你的 Warp 环境与网络模块
 # ==========================================
 from developsuit.DRL_utils.PPO.Policy import PPO
-from developsuit.envs.pibot_rl.env_warp_tcn1 import EnvTcn1 as Env
+# from developsuit.envs.pibot_rl.env_warp_tcn2 import EnvTcn2 as Env
 from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
+
+from developsuit.envs.pibot_rl.env_warp_tcn4 import EnvTcn4 as Env
 
 # ==========================================
 # 🎯 核心测试参数配置
@@ -37,7 +39,7 @@ from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
 TOTAL_TEST_EPISODES = 2048  # 测试总轮数
 NUM_ENVS = 2048             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_tcn" / "201"  # 记得改环境编号
+load_file_test = RESULT_ROOT / "warp_train_tcn" / "401"  # 记得改环境编号
 # load_name = None
 load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
@@ -68,9 +70,9 @@ config = {
     "noise_v_linear": 0.01,
     "noise_v_angular": 0.05, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.02,
+    'obs_ori_noise_range': 0.01,
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),

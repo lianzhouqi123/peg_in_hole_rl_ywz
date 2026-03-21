@@ -32,6 +32,10 @@ class PiBot_left:
         self.stock_joint = self.mjcf_root.find("joint", "stock")
         base_gyro_name = ["base_gyro_left"]
         self.base_gyro_sensors = [self.mjcf_root.find("sensor", name) for name in base_gyro_name]
+        eef_gyro_name = ["eef_gyro_left"]
+        self.eef_gyro_sensors = [self.mjcf_root.find("sensor", name) for name in eef_gyro_name]
+        eef_vel_name = ["eef_vel_left"]
+        self.eef_vel_sensors = [self.mjcf_root.find("sensor", name) for name in eef_vel_name]
         body_name = ["Link6_left"]
         self.bodies = [self.mjcf_root.find("body", name) for name in body_name]
         grasp_site_name = ["grasp_stock_site"]
@@ -48,7 +52,7 @@ class PiBot_left:
         self.T_sensor_left = [self.mjcf_root.find("sensor", "T_eef_left")]
         vise_touch_names = ["vise_front_touch", "vise_back_touch"]
         self.vise_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_touch_names]
-        vise_surface_touch_names = ["vise_front_surface_touch", "vise_back_surface_touch"]
+        vise_surface_touch_names = ["vise_surface_front_touch", "vise_surface_back_touch"]
         self.vise_surface_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_surface_touch_names]
 
         # theta d a alpha

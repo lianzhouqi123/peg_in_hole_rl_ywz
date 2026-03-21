@@ -590,6 +590,24 @@ class PiBotEnv:
         return self.xpose
 
     @property
+    def xvel(self):
+        ee_vels = []
+        for ii in range(len(self.arm.eef_site)):
+            eef_site = self.arm.eef_site[ii]
+            eef_mat = np.array(self.physics.bind(eef_site).xmat).reshape([3, 3])
+            local_linvel = np.array(self.physics.bind(self.arm.eef_vel_sensors[ii]).sensordata).reshape([3, 1])
+            local_angvel = np.array(self.physics.bind(self.arm.eef_gyro_sensors[ii]).sensordata).reshape([3, 1])
+            world_linvel = (eef_mat @ local_linvel).reshape([3])
+            world_angvel = (eef_mat @ local_angvel).reshape([3])
+            ee_vels.append(np.hstack((world_linvel, world_angvel)))
+
+        return np.vstack(ee_vels).reshape([-1, 6])
+
+    @property
+    def xvel_left(self):
+        return self.xvel[0]
+
+    @property
     def base_xpos(self):
         base_poses = []
         for ii in range(len(self.arm.base_site)):
@@ -630,6 +648,14 @@ class PiBotEnv:
 
         omega_bases = np.vstack(omega_bases)
         return omega_bases
+
+    @property
+    def eef_linvel(self):
+        return self.xvel[:, 0:3]
+
+    @property
+    def eef_omega(self):
+        return self.xvel[:, 3:6]
 
     @property
     def left_touch_force(self):
