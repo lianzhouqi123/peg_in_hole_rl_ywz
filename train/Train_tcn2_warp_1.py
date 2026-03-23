@@ -28,7 +28,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_rl.env_warp_tcn1 import EnvTcn1 as Env
+from developsuit.envs.pibot_rl.env_warp_tcn2 import EnvTcn2 as Env
 from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer_tcn import PPOBufferWarp
@@ -40,8 +40,8 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_tcn" / "211"
-load_file_train = RESULT_ROOT / "warp_train_tcn" / "201"
+save_file = RESULT_ROOT / "warp_train_tcn" / "212"
+load_file_train = RESULT_ROOT / "warp_train_tcn" / "203"
 load_name = None
 load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
@@ -78,7 +78,7 @@ config = {
     'gae_lambda': 0.95,
     'min_lr': 3e-6,
     'entropy_coef': 1e-4,
-    'target_kl': 0.03,
+    'target_kl': 0.04,
 
     'max_episodes': 200,
     'save_freq': 10000,

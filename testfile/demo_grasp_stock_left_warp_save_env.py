@@ -24,8 +24,8 @@ if_test_time = False
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_1e5.pt"
-total_envs = 100000
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_5cm_base_stock_rdm_3e5.pt"
+total_envs = 300000
 batch_size = 10000
 
 # 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, 最大圆锥倾角(rad)]
