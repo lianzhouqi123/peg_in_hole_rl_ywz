@@ -28,7 +28,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_rl.env_warp_tcn_hf_noK import EnvTcnHfNoK1 as Env
+from developsuit.envs.pibot_rl.env_warp_tcn_hf_noK2 import EnvTcnHfNoK2 as Env
 from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer_tcn import PPOBufferWarp
@@ -89,7 +89,8 @@ config = {
     'admittance_dt': 0.01,
     'rl_dt': 0.05,
     'admittance_md': np.array([3.0, 3.0, 3.0, 2.0, 2.0, 2.0], dtype=np.float32),
-    'admittance_dd': np.array([175.0, 175.0, 175.0, 140.0, 140.0, 140.0], dtype=np.float32),
+    # 'admittance_dd': np.array([175.0, 175.0, 175.0, 140.0, 140.0, 140.0], dtype=np.float32),
+    'admittance_dd': np.array([75.0, 75.0, 75.0, 60.0, 60.0, 60.0], dtype=np.float32),
     'admittance_kd': np.array([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], dtype=np.float32),
 
     'if_vise_open_rdm': False,

@@ -89,7 +89,8 @@ config = {
     'admittance_dt': 0.01,
     'rl_dt': 0.05,
     'admittance_md': np.array([3.0, 3.0, 3.0, 2.0, 2.0, 2.0], dtype=np.float32),
-    'admittance_dd': np.array([175.0, 175.0, 175.0, 140.0, 140.0, 140.0], dtype=np.float32),
+    # 'admittance_dd': np.array([175.0, 175.0, 175.0, 140.0, 140.0, 140.0], dtype=np.float32),
+    'admittance_dd': np.array([75.0, 75.0, 75.0, 60.0, 60.0, 60.0], dtype=np.float32),
     'admittance_kd': np.array([200.0, 200.0, 200.0, 200.0, 200.0, 200.0], dtype=np.float32),
 
     'if_vise_open_rdm': False,
