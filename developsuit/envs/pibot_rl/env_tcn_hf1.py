@@ -3,7 +3,7 @@ from collections import deque
 import numpy as np
 
 from developsuit.envs.pibot_base_env.pibotenv_HF import PiBotEnv
-from developsuit.utils.transform_utils import axisangle2quat, mat2eul, quat2mat
+from developsuit.utils.transform_utils import axisangle2quat, mat2eul, quat2axisangle, quat2mat
 
 
 class CartesianAdmittanceController:
@@ -102,8 +102,8 @@ class Env(PiBotEnv):
         self.scale_vel = np.array([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=np.float32)
         self.scale_wrench = np.array([1 / 50.0, 1 / 50.0, 1 / 50.0, 1 / 2.0, 1 / 2.0, 1 / 2.0], dtype=np.float32)
 
-        self.penalty_reward = -50.0
-        self.r_step = -0.05
+        self.penalty_reward = -300.0
+        self.r_step = -0.25
         self.prev_err_z = 0.0
 
         self.obs_noise_range = self.config.get("obs_noise_range", 0.0)
@@ -119,19 +119,6 @@ class Env(PiBotEnv):
         self.max_delay_steps = self.config.get("max_delay_steps", 0)
         self.action_history = np.zeros((self.max_delay_steps + 1, self.action_dim), dtype=np.float32)
         self.delay_steps = 0
-
-    def _safe_quat2axisangle(self, quat):
-        quat = np.asarray(quat, dtype=np.float64)
-        if quat[0] < 0:
-            quat = -quat
-        quat = quat / (np.linalg.norm(quat) + 1e-8)
-
-        w = np.clip(quat[0], -1.0, 1.0)
-        vec = quat[1:4]
-        angle = 2.0 * np.arccos(w)
-        sin_half = np.sqrt(np.clip(1.0 - w * w, 1e-8, 1.0))
-        axis = np.array([1.0, 0.0, 0.0]) if sin_half < 1e-6 else vec / sin_half
-        return (axis * angle).astype(np.float32, copy=False)
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False):
         noise_v_linear = self.noise_v_linear
@@ -151,7 +138,7 @@ class Env(PiBotEnv):
         current_pose = self.xpose_left[0]
         pos = current_pose[0:3]
         quat = current_pose[3:7]
-        rotvec = self._safe_quat2axisangle(quat)
+        rotvec = quat2axisangle(quat).astype(np.float32, copy=False)
         self.xd = np.concatenate([pos, rotvec]).astype(np.float32, copy=False)
 
         self.dxd.fill(0.0)
@@ -225,7 +212,11 @@ class Env(PiBotEnv):
         self.physics_step()
 
     def step(self, action, if_change_k=True):
-        action = np.asarray(action, dtype=np.float32).reshape(-1)
+        action = np.asarray(action, dtype=np.float32)
+        if action.ndim > 1:
+            action = action.reshape(-1)
+        else:
+            action = action.copy()
 
         if self.max_delay_steps > 0:
             self.action_history[1:] = self.action_history[:-1].copy()
@@ -395,11 +386,15 @@ class Env(PiBotEnv):
         force_norm = float(np.abs(self.vise_touch))
         force_eef_norm = float(np.linalg.norm(self.xwrench_clean))
 
-        r_xy_progress = 200.0 * (prev_dist_xy - curr_dist_xy)
-        r_ori_progress = 30.0 * (self.prev_ori_err - ori_err)
+        r_xy_progress = 80.0 * (prev_dist_xy - curr_dist_xy)
 
         dynamic_force_threshold = 15.0 + 30.0 * np.clip(1.0 - (curr_dist_xy / 0.05), 0.0, 1.0)
-        raw_force_penalty = -0.05 * max(force_eef_norm - dynamic_force_threshold, 0.0)
+
+        is_near_hole = float(curr_dist_xy < 0.02)
+        dynamic_ori_coef = 20.0 + 40.0 * is_near_hole
+        r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
+
+        raw_force_penalty = -0.02 * max(force_eef_norm - dynamic_force_threshold, 0.0)
 
         is_searching_blindly = float(curr_dist_xy > 0.015)
         penalty_scale = 1.0 - 0.9 * is_searching_blindly
@@ -414,10 +409,11 @@ class Env(PiBotEnv):
         r_success = 300.0 if is_success else 0.0
 
         is_far_z = err_z > 0.08
-        r_z_approach = 100.0 * (self.prev_err_z - err_z) * float(is_far_z)
+        r_z_approach = 50.0 * (self.prev_err_z - err_z) * float(is_far_z)
 
+        is_in_chamfer = (err_x < 0.005) and (err_y < 0.05)
         is_close_z = err_z < 0.08
-        r_depth_insert = 1000.0 * (self.prev_err_z - err_z) * float(is_y_aligned and is_x_in_slot and is_close_z)
+        r_depth_insert = 500.0 * (self.prev_err_z - err_z) * float(is_in_chamfer and is_close_z)
         r_depth_progress = r_z_approach + r_depth_insert
 
         self.prev_err_z = err_z
