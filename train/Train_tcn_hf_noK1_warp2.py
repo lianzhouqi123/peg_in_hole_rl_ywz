@@ -71,15 +71,15 @@ config = {
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
 
     # 学习率保持平稳
-    'actor_lr': 2e-5,
-    'critic_lr': 7e-5,
+    'actor_lr': 3e-5,
+    'critic_lr': 1e-4,
     'gamma': 0.96,
     'gae_lambda': 0.95,
-    'min_lr': 4e-6,
+    'min_lr': 6e-6,
     'entropy_coef': 3e-3,
     'target_kl': 0.04,
 
-    'max_episodes': 450,
+    'max_episodes': 400,
     'save_freq': 10000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
