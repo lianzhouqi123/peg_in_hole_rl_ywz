@@ -159,6 +159,27 @@ class Env(PiBotEnv):
         mask_2d = env_mask.unsqueeze(-1)
 
         super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
+
+        # ==========================================
+        # 🌟 新增：从离线数据中提取并应用 wrench_bias
+        # ==========================================
+        loaded_wrench_bias = False
+        if if_reset_data:
+            if hasattr(self, 'is_state_pool') and self.is_state_pool:
+                # 处理批量状态池 (.pt)
+                if 'wrench_bias' in self.state_pool:
+                    if hasattr(self, 'sampled_idx'):
+                        self.wrench_bias[:] = torch.where(mask_2d, self.state_pool['wrench_bias'][self.sampled_idx], self.wrench_bias)
+                        loaded_wrench_bias = True
+                    else:
+                        print("⚠️ 警告: 状态池包含 wrench_bias，但父类 PiBotEnv 未公开 sampled_idx，无法对齐加载！")
+            elif hasattr(self, 'reset_data') and self.reset_data is not None:
+                # 处理单状态恢复 (.npz)
+                if 'wrench_bias' in self.reset_data:
+                    wb_tgt = torch.tensor(self.reset_data['wrench_bias'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.wrench_bias[:] = torch.where(mask_2d, wb_tgt, self.wrench_bias)
+                    loaded_wrench_bias = True
+
         self._refresh_wrench_clean_cache()
 
         pos = self.xpose_left[:, 0:3]
@@ -223,7 +244,10 @@ class Env(PiBotEnv):
             self.last_action_dxd = torch.where(mask_2d, 0.0, self.last_action_dxd)
             self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
 
-        if is_global_reset:
+        # ==========================================
+        # 🌟 修改点：如果有导入的 bias，直接跳过这段重新采样逻辑
+        # ==========================================
+        if is_global_reset and not loaded_wrench_bias:
             self.wrench_bias.zero_()
             for _ in range(10):
                 self.step_physics_only()

@@ -358,6 +358,8 @@ class PiBotEnv:
             self._step_start = time.time()
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
+        sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
+        self.sampled_idx = sampled_idx
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
@@ -399,8 +401,6 @@ class PiBotEnv:
         if if_reset_data:
             if hasattr(self, 'is_state_pool') and self.is_state_pool:
                 # 分支 A：.pt 状态池 (极速抽样并用 where 覆盖)
-                sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
-
                 self.qpos_torch[:] = torch.where(mask_2d, self.state_pool['qpos'][sampled_idx], self.qpos_torch)
                 self.qvel_torch[:] = torch.where(mask_2d, self.state_pool['qvel'][sampled_idx], self.qvel_torch)
                 self.ctrl_torch[:] = torch.where(mask_2d, self.state_pool['ctrl'][sampled_idx], self.ctrl_torch)

@@ -579,6 +579,14 @@ def generate_state_pool(timestep_control=0.01):
         sub_step_move_joint(target_end, 3000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
         sub_step_move(target_end_noisy, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, stage_name="move_to_insert_pose")
 
+        print("6. 计算并提取最后时刻的力矩偏置 (wrench_bias)...")
+        wrench_bias = torch.zeros((batch_size, 6), dtype=torch.float32, device=device)
+        for _ in range(20):
+            # 保持当前控制指令，仅步进物理引擎
+            my_env.physics_step()
+            wrench_bias += my_env.xwrench_eef_left_raw
+        wrench_bias /= 20.0
+
         # ==========================================
         # 4. 提取底层状态并保存到 CPU 内存字典中
         # ==========================================
@@ -604,6 +612,7 @@ def generate_state_pool(timestep_control=0.01):
             "zk_ddq_last": my_env.zk_controller.ddq_last.cpu().clone(),
             "target_x": target_x.cpu().clone(),
             "target_q": target_q.cpu().clone(),
+            "wrench_bias": wrench_bias.cpu().clone()
         }
 
         valid_env_mask = (~invalid_env_mask).cpu()
