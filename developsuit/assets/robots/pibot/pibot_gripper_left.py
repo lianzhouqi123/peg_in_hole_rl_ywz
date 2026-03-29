@@ -4,10 +4,10 @@ import os
 
 
 class PiBot_left:
-    def __init__(self):
+    def __init__(self, name="pibot_left.xml"):
         xml_path = os.path.join(
             os.path.dirname(__file__),
-            "pibot_left.xml",
+            name,
         )
         self.mjcf_root = mjcf.from_path(xml_path)
         self.mjcf_model = self.mjcf_root

@@ -116,7 +116,8 @@ class PiBotEnv:
         self.config = config
 
         # 创建机器人
-        self.arm = PiBot_left_warp()
+        pibot_name = config.get('pibot_file_name', "pibot_left.xml")
+        self.arm = PiBot_left_warp(name=pibot_name)
         self.mj_model = self.arm.mj_model
         self.mj_data = self.arm.mj_data
         self.mj_model.opt.timestep = self._timestep

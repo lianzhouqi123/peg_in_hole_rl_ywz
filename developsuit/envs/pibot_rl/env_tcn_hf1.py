@@ -231,6 +231,9 @@ class Env(PiBotEnv):
 
         accumulated_ik_fail = False
         accumulated_drop_fail = False
+        applied_k_min = np.full(6, np.inf, dtype=np.float32)
+        applied_k_max = np.full(6, -np.inf, dtype=np.float32)
+        applied_k_final = self.last_action_k.copy()
 
         for i in range(self.rl_micro_steps):
             interp_dxd = self.last_action_dxd + dxd_step * (i + 1)
@@ -256,6 +259,9 @@ class Env(PiBotEnv):
             m_diag = np.diag(self.eef_dn_controller.Md)
             k_safe = np.maximum(interp_k, 1e-3)
             d_diag = 3.5 * np.sqrt(m_diag * k_safe)
+            applied_k_min = np.minimum(applied_k_min, k_safe)
+            applied_k_max = np.maximum(applied_k_max, k_safe)
+            applied_k_final = k_safe.copy()
 
             if if_change_k:
                 self.eef_dn_controller.Kd = np.diag(k_safe)
@@ -318,6 +324,11 @@ class Env(PiBotEnv):
         info["drop_fail"] = accumulated_drop_fail
         info["runaway_fail"] = runaway_fail
         info["time_limit"] = False
+        info["k"] = k_target.copy()
+        info["k_target"] = k_target.copy()
+        info["k_applied_final"] = applied_k_final.copy()
+        info["k_applied_min"] = applied_k_min.copy()
+        info["k_applied_max"] = applied_k_max.copy()
 
         self.i_step += 1
         time_limit = (not (is_success or fail)) and (self.i_step >= self.step_max - 1)

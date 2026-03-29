@@ -116,7 +116,8 @@ class PiBotEnv:
         self.config = config
 
         # 创建机器人
-        self.arm = PiBot_left_warp()
+        pibot_name = config.get('pibot_file_name', "pibot_left.xml")
+        self.arm = PiBot_left_warp(name=pibot_name)
         self.mj_model = self.arm.mj_model
         self.mj_data = self.arm.mj_data
         self.mj_model.opt.timestep = self._timestep
@@ -160,6 +161,7 @@ class PiBotEnv:
         
         # 从配置中读取噪声标准差和漂移范围 (支持默认值回退)
         wrench_noise_std = self.config.get('wrench_noise_std', np.array([0., 0., 0., 0.0, 0.0, 0.0]))
+        self.has_wrench_noise = bool(np.any(np.asarray(wrench_noise_std) > 0))
         self.wrench_noise_std = torch.tensor(wrench_noise_std, dtype=torch.float32, device=device)
         
         wrench_drift_range = self.config.get('wrench_drift_range', np.array([.0, .0, .0, 0.0, 0.0, 0.0]))
@@ -590,7 +592,7 @@ class PiBotEnv:
 
     def physics_step(self):
         # 1. 在循环外提前生成本回合所需的 5 个 500Hz 白噪声帧
-        if self.wrench_noise_std.max() > 0:
+        if self.has_wrench_noise:
             self.noise_w_buffer.normal_()
             self.noise_x_buffer.normal_()
 

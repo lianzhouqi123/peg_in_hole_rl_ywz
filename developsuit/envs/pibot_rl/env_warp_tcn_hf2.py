@@ -129,6 +129,8 @@ class EnvTcnHf2(PiBotEnv):
         self.max_delay_steps = config.get('max_delay_steps', 0)
         self.action_history = torch.zeros((self.num_envs, self.max_delay_steps + 1, self.action_dim), device=device)
         self.delay_steps = torch.zeros(self.num_envs, dtype=torch.long, device=device)
+        self.drop_fail_window = 5
+        self.touch_fail_history = torch.zeros((self.num_envs, self.drop_fail_window), dtype=torch.bool, device=device)
 
         # 回滚缓冲区
         self.target_joints_buf = torch.empty_like(self.arm_qpos)
@@ -140,6 +142,7 @@ class EnvTcnHf2(PiBotEnv):
         self.prev_Dd_buf = torch.empty_like(self.eef_dn_controller.Dd)
         self.obs_history_shift_buf = torch.empty((self.num_envs, self.history_len - 1, self.single_obs_dim), dtype=torch.float32, device=device)
         self.action_history_shift_buf = torch.empty((self.num_envs, self.max_delay_steps, self.action_dim), dtype=torch.float32, device=device)
+        self.touch_fail_history_shift_buf = torch.empty((self.num_envs, self.drop_fail_window - 1), dtype=torch.bool, device=device)
 
         self.get_reward = torch.compile(self.get_reward)
         self._get_single_frame = torch.compile(self._get_single_frame)
@@ -187,6 +190,8 @@ class EnvTcnHf2(PiBotEnv):
 
         mask_3d = mask_2d.unsqueeze(-1) 
         self.action_history = torch.where(mask_3d, 0.0, self.action_history)
+        drop_mask_2d = env_mask.unsqueeze(-1)
+        self.touch_fail_history = torch.where(drop_mask_2d, False, self.touch_fail_history)
 
         if self.noise_v_angular > 0.0 or self.noise_v_linear > 0.0:
             noise_linear = torch.empty((self.num_envs, 3), device=device).uniform_(-self.noise_v_linear, self.noise_v_linear)
@@ -351,7 +356,10 @@ class EnvTcnHf2(PiBotEnv):
 
             # 累计 20Hz 视窗内的报错标志位
             accumulated_ik_fail |= ik_fail_mask
-            accumulated_drop_fail |= (torch.mean(self.left_touch_force, dim=-1) < self.touch_threshold)
+            self.touch_fail_history_shift_buf.copy_(self.touch_fail_history[:, 1:])
+            self.touch_fail_history[:, :-1].copy_(self.touch_fail_history_shift_buf)
+            self.touch_fail_history[:, -1] = torch.mean(self.left_touch_force, dim=-1) < self.touch_threshold
+            accumulated_drop_fail |= torch.all(self.touch_fail_history, dim=-1)
 
         # 3. 本回合插值结束，更新记忆
         self.last_action_dxd.copy_(dxd_target)

@@ -5,6 +5,9 @@
 
 
 
+
+
+
     {
       "name": "Python: Train_env1_warp",
       "type": "debugpy",
@@ -103,6 +106,46 @@
       "request": "launch",
       "program": "${workspaceFolder}/train/Train_tcn_hf1.py",
       "cwd": "${workspaceFolder}/train",
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+        // 🌟 修复 1：强行告诉 VS Code 调试器 64位 CUDA 驱动库在哪里
+        "LIBRARY_PATH": "/usr/local/cuda/lib64/stubs:/usr/lib/x86_64-linux-gnu/stubs:/usr/lib/x86_64-linux-gnu",
+    
+        // 🌟 修复 2（强烈推荐）：调试模式下直接全局禁用 torch.compile！
+        // 调试的时候本来就是单步执行找 Bug，没必要去等 C++ 编译器花几十秒编译，更不需要极致的推理速度。
+        "TORCH_COMPILE_DISABLE": "1"
+      },
+      
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+    {
+      "name": "Python: demo_grasp_stock_FC_save_env",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/testfile/demo_grasp_stock_FC_save_env.py",
+      "cwd": "${workspaceFolder}/testfile",
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}"
+        // 🌟 修复 1：强行告诉 VS Code 调试器 64位 CUDA 驱动库在哪里
+        "LIBRARY_PATH": "/usr/local/cuda/lib64/stubs:/usr/lib/x86_64-linux-gnu/stubs:/usr/lib/x86_64-linux-gnu",
+    
+        // 🌟 修复 2（强烈推荐）：调试模式下直接全局禁用 torch.compile！
+        // 调试的时候本来就是单步执行找 Bug，没必要去等 C++ 编译器花几十秒编译，更不需要极致的推理速度。
+        "TORCH_COMPILE_DISABLE": "1"
+      },
+      
+      "console": "integratedTerminal",
+      "justMyCode": false
+    }
+    {
+      "name": "Python: demo_grasp_stock_FC_warp_save_env",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/testfile/demo_grasp_stock_FC_warp_save_env.py",
+      "cwd": "${workspaceFolder}/testfile",
       "envFile": "${workspaceFolder}/.env",
       "env": {
         "PYTHONPATH": "${workspaceFolder}"
