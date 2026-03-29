@@ -44,77 +44,57 @@ class Zk_Warp_Controller:
         self.ddq_smooth_alpha = 1.0
 
     def update(self, de, fd, left_touch_force, jac_1d, djac_1d, grp_distance, grp_vel):
-        """
-        所有输入均为 [nworld] 形状的 Tensor
-        """
-        # 1. 力信号滤波 (假设 left_touch_force 是 [nworld, 3] 或 [nworld])
-        # 如果是 3 维力向量，取范数或绝对值之和
-        T_touch_raw = torch.sum(torch.abs(left_touch_force), dim=-1) / 2.0 if left_touch_force.dim() > 1 else torch.abs(
-            left_touch_force)
-
-        self.T_touch_filtered = self.force_filter_alpha * T_touch_raw + \
-                                (1 - self.force_filter_alpha) * self.T_touch_filtered
+        # 1. 力信号滤波
+        T_touch_raw = torch.sum(torch.abs(left_touch_force), dim=-1) / 2.0 if left_touch_force.dim() > 1 else torch.abs(left_touch_force)
+        self.T_touch_filtered = self.force_filter_alpha * T_touch_raw + (1 - self.force_filter_alpha) * self.T_touch_filtered
 
         # 2. 批量滞回判断 (Hysteresis)
-        # 用 torch.where 或逻辑运算代替 if-else
         new_touch = torch.where(
             ~self.flag_touch_current,
-            self.T_touch_filtered > self.force_hyst_on,  # 原本未接触，判断是否进入
-            self.T_touch_filtered > self.force_hyst_off  # 原本已接触，判断是否退出
+            self.T_touch_filtered > self.force_hyst_on,  
+            self.T_touch_filtered > self.force_hyst_off  
         )
         self.flag_touch_current = new_touch
 
         # 3. 计算运动学变量
         d = grp_distance
-        dd = jac_1d * grp_vel  # 这里的 jac_1d 和 grp_vel 应为 [nworld]
+        dd = jac_1d * grp_vel
 
-        # 4. 阻抗计算 (并行分支处理)
-        # 准备两种模式下的结果
-
-        # --- 模式 A: 非接触 (位置阻抗) ---
+        # 4. --- 模式 A: 非接触 ---
         pos_error = d - de
         V_no_touch = -(self.b * dd + self.k * pos_error + fd) / self.mm
 
-        # --- 模式 B: 接触 (增强阻尼 + 力反馈) ---
-        force_error = fd - self.T_touch_filtered
+        # 5. --- 模式 B: 接触 ---
         b_total = self.b + self.b_contact_extra
         yita = 0.8 * b_total * self.timestep / (b_total * self.timestep + self.mm)
-
         omega_delta = yita / b_total * (fd - self.T_touch_old)
 
-        # 修复点：只有在当前环境触发了接触时，才累加 omega
-        self.omega = torch.where(
-            self.flag_touch_current, 
-            self.omega + omega_delta, 
-            self.omega
-        )
-
+        # 🛡️ 护盾 1: 修复幽灵积分 (只在真正接触时才允许积分累加)
+        self.omega = torch.where(self.flag_touch_current, self.omega + omega_delta, self.omega)
+        
+        force_error = fd - self.T_touch_filtered
         V_touch = -(b_total * (dd + self.omega) + self.force_gain * force_error) / self.mm
 
-        # 5. 根据标志位选择最终的 V
+        # 6. 选择最终 V 并翻转方向
         V = torch.where(self.flag_touch_current, V_touch, V_no_touch)
-        V = -V  # 开合方向修正
+        V = -V 
 
-        # 6. 计算关节加速度
-        # 修复点：如果 jac_1d 的绝对值小于 1e-6，赋予一个带正确符号的极小值
-        safe_jac = torch.where(
-            jac_1d.abs() < 1e-6, 
-            torch.sign(jac_1d) * 1e-6 - 1e-8, # 减去 1e-8 确保即便是 0 也有负方向
-            jac_1d
-        )
-        ddq_new = (V - djac_1d * grp_vel) / safe_jac
+        # 🛡️ 护盾 2: 阻尼最小二乘法 (DLS) 彻底根除除以 0 的可能
+        damping_sq = 1e-4  # 阻尼系数，避免 jac_1d 为 0 时发散
+        numerator = V - djac_1d * grp_vel
+        ddq_new = (numerator * jac_1d) / (jac_1d**2 + damping_sq)
 
-        # ddq_new = torch.clamp(ddq_new, -1e7, 1e7)
+        # 🛡️ 护盾 3: 绝对数值检疫网 (防止任何漏网的 NaN 或无穷大毒害物理引擎)
+        ddq_new = torch.nan_to_num(ddq_new, nan=0.0)
 
         # 一阶平滑
         ddq = self.ddq_smooth_alpha * ddq_new + (1 - self.ddq_smooth_alpha) * self.ddq_last
-        self.ddq_last = ddq
+        self.ddq_last = ddq.clone()
 
         # 更新历史力
         self.T_touch_old.copy_(self.T_touch_filtered)
 
         return ddq
-
 
 class PiBotEnv:
     def __init__(self, num_envs=1, show_mode="no_show", timestep_control=0.01, config={}):
@@ -391,7 +371,7 @@ class PiBotEnv:
             rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
             self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
         else:
-            self.vise_open_dis = torch.where(env_mask, 0.005, self.vise_open_dis)
+            self.vise_open_dis = torch.where(env_mask, 0.006, self.vise_open_dis)
 
         if if_vise_base_rdm:
             rand_base = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
@@ -426,7 +406,7 @@ class PiBotEnv:
                 self.ctrl_torch[:] = torch.where(mask_2d, self.state_pool['ctrl'][sampled_idx], self.ctrl_torch)
                 self.qacc_warmstart_torch[:] = torch.where(mask_2d, self.state_pool['qacc_warmstart'][sampled_idx], self.qacc_warmstart_torch)
 
-                self.vise_open_dis = torch.where(env_mask, self.state_pool['vise_open_dis'][sampled_idx], self.vise_open_dis)
+                # self.vise_open_dis = torch.where(env_mask, self.state_pool['vise_open_dis'][sampled_idx], self.vise_open_dis)
                 loaded_vise_base_pos = self.state_pool['vise_base_pos'][sampled_idx]
                 vise_base_pos_tgt = loaded_vise_base_pos + vise_base_offset
                 self.vise_base_pos = torch.where(mask_2d, vise_base_pos_tgt, self.vise_base_pos)
@@ -435,6 +415,10 @@ class PiBotEnv:
                     vise_base_pos_tgt,
                     self.qpos_torch[:, self.arm.joint_vise_base_qpos_adrs],
                 )
+
+                vise_open_exp = self.vise_open_dis.unsqueeze(-1)
+                self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_front_qpos_adrs])
+                self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs] = torch.where(mask_2d, vise_open_exp, self.qpos_torch[:, self.arm.joint_vise_back_qpos_adrs])
 
                 self.controller.integral[:] = torch.where(mask_2d, self.state_pool['arm_integral'][sampled_idx], self.controller.integral)
                 self.wrench_eef_left[:] = torch.where(mask_2d, self.state_pool['wrench_eef_left'][sampled_idx], self.wrench_eef_left)

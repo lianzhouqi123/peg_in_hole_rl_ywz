@@ -30,15 +30,15 @@ IK_D6_TCP_M = 0.161 + 0.2
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_3e5.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_3e5_2.pt"
 total_envs = 300000
-batch_size = 20000
+batch_size = 10000
 
 # 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, 最大圆锥倾角(rad)]
-pos_rdm_range = torch.tensor([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [5 / 180 * np.pi, 0]], device=device)
+pos_rdm_range = torch.tensor([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [3 / 180 * np.pi, 0]], device=device)
 config = {
     "vise_base_pos_range": np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 / 180 * np.pi, 5 / 180 * np.pi]]),
-    "stock_pose_init_range": np.array([[-0.00, 0.00], [-0.00, 0.00], [-0 / 180 * np.pi, 0 / 180 * np.pi]]),
+    "stock_pose_init_range": np.array([[-0.005, 0.005]]),
     "step_per_ik": 10,
     "step_move_max": 0.0003,
     "joint_step_max": np.deg2rad(0.05),
@@ -72,27 +72,14 @@ def _sample_pose_with_xy_yaw_torch(base_pose, pose_range):
     if base_pose.dim() == 1:
         base_pose = base_pose.unsqueeze(0)
 
-    pose_range = torch.as_tensor(pose_range, dtype=torch.float32, device=device).reshape(3, 2)
+    pose_range = torch.as_tensor(pose_range, dtype=torch.float32, device=device).reshape(1, 2)
     num_envs = base_pose.shape[0]
 
     rand_pose = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
     rand_pose[:, 0].uniform_(float(pose_range[0, 0]), float(pose_range[0, 1]))
-    rand_pose[:, 1].uniform_(float(pose_range[1, 0]), float(pose_range[1, 1]))
-    rand_pose[:, 2].uniform_(float(pose_range[2, 0]), float(pose_range[2, 1]))
 
     sampled_pose = base_pose.clone()
-    sampled_pose[:, 0] += rand_pose[:, 0]
-    sampled_pose[:, 1] += rand_pose[:, 1]
-
-    yaw = rand_pose[:, 2]
-    yaw_quat = torch.stack([
-        torch.cos(yaw / 2.0),
-        torch.zeros_like(yaw),
-        torch.zeros_like(yaw),
-        torch.sin(yaw / 2.0),
-    ], dim=-1)
-    sampled_pose[:, 3:7] = _quat_multiply_wxyz_torch(yaw_quat, sampled_pose[:, 3:7])
-    sampled_pose[:, 3:7] = _normalize_quat_wxyz_torch(sampled_pose[:, 3:7])
+    sampled_pose[:, 3] += rand_pose[:, 0]
 
     return sampled_pose
 

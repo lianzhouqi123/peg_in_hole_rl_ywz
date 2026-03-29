@@ -86,7 +86,7 @@
                                     <geom name="vise_2_back" type="box" size="0.04 0.03025 0.0075" pos="0 0.0423 0.1932" rgba="1 0 0 0"/>
 
                                     <body name="vise_front_body" pos="0 -0.052 0.2117"> <!-- 闭合71mm ~ 78mm -->
-                                          <joint name="vise_front_joint" type="slide" axis="0 -1 0" armature="1000" frictionloss="1000" damping="1000" range="0.0 0.0035"/>
+                                          <joint name="vise_front_joint" type="slide" axis="0 -1 0" armature="1000" frictionloss="1000" damping="1000"/>
                                           <geom name="vise_3_front" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
                                           <geom name="vise_4_front" type="mesh" mesh="vise_4" pos="0 0 0.011" rgba="1 0 0 1"/>
                                           <site name="vise_front_site" type="box" size="0.04 0.02 0.002" pos="0 0.0365 -0.011" rgba="0 1 0 0"/>
@@ -95,7 +95,7 @@
 
                                     <body name="vise_back_body" pos="0 0.052 0.2117">
                                           <joint name="vise_back_joint" type="slide" axis="0 1 0" armature="1000" frictionloss="1000"
-                                                damping="1000" range="0.0 0.0035"/>
+                                                damping="1000"/>
                                           <geom name="vise_3_back" type="box" size="0.04 0.0165 0.011" pos="0 0 0" rgba="1 0 0 1"/>
                                           <geom name="vise_4_back" type="mesh" mesh="vise_4" pos="0 0 0.011" quat="0 0 0 1" rgba="1 0 0 1"/>
                                           <site name="vise_back_site" type="box" size="0.04 0.02 0.002" pos="0 -0.0365 -0.011" rgba="0 1 0 0"/>

@@ -27,10 +27,10 @@ env_save_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 if_load_env = False
 # if_load_env = True
 
-pos_rdm_range = np.array([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [5 /180 * np.pi, 0]])
+pos_rdm_range = np.array([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [3 /180 * np.pi, 0]])
 config = {
     'vise_base_pos_range': np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 /180 * np.pi, 5 /180 * np.pi]]),
-    "stock_pose_init_range": np.array([[-0.00, 0.00], [0.004, 0.004], [-0 / 180 * np.pi, 0 / 180 * np.pi]]),
+    "stock_pose_init_range": np.array([[-0.005, 0.005]]),
     'step_per_ik': 10,
     'step_move_max': 0.0003,
     'joint_step_max': np.deg2rad(0.05),
@@ -60,20 +60,12 @@ def _quat_multiply_wxyz(q1, q2):
 
 def _sample_pose_with_xy_yaw(base_pose, pose_range):
     sampled_pose = np.asarray(base_pose, dtype=np.float64).reshape(7).copy()
-    pose_range = np.asarray(pose_range, dtype=np.float64).reshape(3, 2)
+    pose_range = np.asarray(pose_range, dtype=np.float64).reshape(1, 2)
 
-    rand_pose = np.zeros(3, dtype=np.float64)
+    rand_pose = np.zeros(2, dtype=np.float64)
     rand_pose[0] = np.random.uniform(pose_range[0, 0], pose_range[0, 1])
-    rand_pose[1] = np.random.uniform(pose_range[1, 0], pose_range[1, 1])
-    rand_pose[2] = np.random.uniform(pose_range[2, 0], pose_range[2, 1])
 
-    sampled_pose[0] += rand_pose[0]
-    sampled_pose[1] += rand_pose[1]
-
-    yaw = rand_pose[2]
-    yaw_quat = np.array([np.cos(yaw / 2.0), 0.0, 0.0, np.sin(yaw / 2.0)], dtype=np.float64)
-    sampled_pose[3:7] = _quat_multiply_wxyz(yaw_quat, sampled_pose[3:7])
-    sampled_pose[3:7] = _normalize_quat_wxyz(sampled_pose[3:7])
+    sampled_pose[3] += rand_pose[0]
 
     return sampled_pose
 

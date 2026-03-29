@@ -238,7 +238,7 @@ class PiBotEnv:
         if if_vise_open_rdm:
             self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0035)
         else:
-            self.vise_open_dis = np.ones([2]) * 0.005  # 81mm
+            self.vise_open_dis = np.ones([2]) * 0.0055  # 81mm
             
         if if_vise_base_rdm:
             x = np.random.uniform(self.vise_base_pos_range[0, 0], self.vise_base_pos_range[0, 1])
@@ -269,7 +269,7 @@ class PiBotEnv:
                 self.physics.data.qacc_warmstart[:] = self.state_pool['qacc_warmstart'][idx].numpy()
 
                 # 使用池子中的随机化目标
-                self.vise_open_dis = self.state_pool['vise_open_dis'][idx].numpy()
+                # self.vise_open_dis = self.state_pool['vise_open_dis'][idx].numpy()
                 loaded_vise_base_pos = self.state_pool['vise_base_pos'][idx].numpy()
                 self.vise_base_pos = loaded_vise_base_pos + vise_base_offset
 
