@@ -552,7 +552,7 @@ class Env(PiBotEnv):
         is_stuck = (err_z > 0.04) & (current_vel_norm < 0.005)
         
         # 只要你敢卡在边缘装死，每步扣 2 分！逼迫网络左右扭动！
-        r_stuck_penalty = -2.0 * is_stuck.float()
+        r_stuck_penalty = -0.0 * is_stuck.float()
 
         # ==========================================
         # 5. 状态更新与奖励合并
