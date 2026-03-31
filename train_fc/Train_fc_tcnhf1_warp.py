@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "105"
+save_file = RESULT_ROOT / "warp_train_fc" / "111"
 load_file_train = None
 load_name = None
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
@@ -77,9 +77,9 @@ config = {
     'gae_lambda': 0.95,
     'min_lr': 6e-6,
     'entropy_coef': 3e-3,
-    'target_kl': 0.05,
+    'target_kl': 0.06,
 
-    'max_episodes': 200,
+    'max_episodes': 180,
     'save_freq': 600,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -96,9 +96,9 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.005,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.03,
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
