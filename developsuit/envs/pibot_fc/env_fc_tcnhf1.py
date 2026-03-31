@@ -23,23 +23,62 @@ class CartesianAdmittanceController:
         self.dt = dt
         self.x_c = np.zeros(6, dtype=np.float32)
         self.x_c_dot = np.zeros(6, dtype=np.float32)
-
+    
     def forward(self, x_d, F_ext, x_d_dot=None, x_d_ddot=None):
         x_d = np.asarray(x_d, dtype=np.float32).reshape(-1)
         F_ext = np.asarray(F_ext, dtype=np.float32).reshape(-1)
         x_d_dot = np.zeros(6, dtype=np.float32) if x_d_dot is None else np.asarray(x_d_dot, dtype=np.float32).reshape(-1)
         x_d_ddot = np.zeros(6, dtype=np.float32) if x_d_ddot is None else np.asarray(x_d_ddot, dtype=np.float32).reshape(-1)
 
+        # 1. 计算原始位置误差 (虚拟弹簧的拉伸量)
         e = self.x_c - x_d
+        
+        # ==========================================
+        # 🌟 改进 1：抗积分饱和 (Anti-Windup) / 弹簧限幅
+        # ==========================================
+        # 限制虚拟弹簧的最大拉伸长度，防止误差累积导致力矩爆炸
+        max_trans_err = 0.015  # 最大允许平移误差 1.5 厘米
+        max_rot_err = 0.15     # 最大允许旋转误差约 8.5 度
+
+        e_trans = e[0:3]
+        e_rot = e[3:6]
+
+        trans_norm = np.linalg.norm(e_trans)
+        if trans_norm > max_trans_err:
+            # 等比例缩放误差向量
+            e_trans = e_trans * (max_trans_err / trans_norm)
+            # 🌟 极其关键：把外部跑偏的 x_d 强行拉回来！
+            x_d[0:3] = self.x_c[0:3] - e_trans 
+
+        rot_norm = np.linalg.norm(e_rot)
+        if rot_norm > max_rot_err:
+            e_rot = e_rot * (max_rot_err / rot_norm)
+            x_d[3:6] = self.x_c[3:6] - e_rot
+            
+        # 重新拼接修正后的误差
+        e = np.concatenate([e_trans, e_rot])
+        # ==========================================
+
         de = self.x_c_dot - x_d_dot
+        
+        # 计算导纳加速度
         dde = self.Md_inv @ (F_ext - self.Dd @ de - self.Kd @ e)
         ddxc = x_d_ddot + dde
 
         self.x_c_dot += ddxc * self.dt
-        self.x_c_dot[0:3] = np.clip(self.x_c_dot[0:3], -0.5, 0.5)
-        self.x_c_dot[3:6] = np.clip(self.x_c_dot[3:6], -1.0, 1.0)
+        
+        # ==========================================
+        # 🌟 改进 2：收紧极限速度 (治疗 XY 乒乓效应)
+        # ==========================================
+        # 原本的 0.5 m/s (50cm/s) 在精密装配中太狂暴了
+        # 将平移速度限制在 5cm/s，旋转速度限制在 0.2 rad/s
+        self.x_c_dot[0:3] = np.clip(self.x_c_dot[0:3], -0.05, 0.05)
+        self.x_c_dot[3:6] = np.clip(self.x_c_dot[3:6], -0.2, 0.2)
+        
         self.x_c += self.x_c_dot * self.dt
-        return self.x_c.copy()
+        
+        # 🌟 改进 3：返回 x_c 的同时，返回被限幅拉回来的 x_d
+        return self.x_c.copy(), x_d.copy()
 
     def reset(self):
         self.x_c.fill(0.0)
@@ -290,8 +329,8 @@ class Env(PiBotEnv):
             if if_change_k:
                 self.eef_dn_controller.Kd = np.diag(k_safe)
                 self.eef_dn_controller.Dd = np.diag(d_diag)
-
-            xc = self.eef_dn_controller.forward(
+            
+            xc, self.xd = self.eef_dn_controller.forward(
                 x_d=self.xd,
                 F_ext=self.ctrl_f_ext_filtered,
                 x_d_dot=interp_dxd,

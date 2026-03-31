@@ -23,9 +23,30 @@ class CartesianAdmittanceControllerWarp:
 
         self.x_c = torch.zeros((num_envs, 6), device=device)
         self.x_c_dot = torch.zeros((num_envs, 6), device=device)
+        self.max_trans_err = 0.015
+        self.max_rot_err = 0.15
+        self.max_trans_vel = 0.05
+        self.max_rot_vel = 0.2
 
     def forward(self, x_d, F_ext, x_d_dot, x_d_ddot):
         e = self.x_c - x_d
+        e_trans = e[:, 0:3]
+        e_rot = e[:, 3:6]
+
+        trans_norm = torch.linalg.vector_norm(e_trans, dim=-1, keepdim=True)
+        rot_norm = torch.linalg.vector_norm(e_rot, dim=-1, keepdim=True)
+
+        trans_scale = torch.clamp(self.max_trans_err / torch.clamp(trans_norm, min=1e-8), max=1.0)
+        rot_scale = torch.clamp(self.max_rot_err / torch.clamp(rot_norm, min=1e-8), max=1.0)
+
+        e_trans_limited = e_trans * trans_scale
+        e_rot_limited = e_rot * rot_scale
+
+        x_d_limited = x_d.clone()
+        x_d_limited[:, 0:3] = self.x_c[:, 0:3] - e_trans_limited
+        x_d_limited[:, 3:6] = self.x_c[:, 3:6] - e_rot_limited
+
+        e = torch.cat([e_trans_limited, e_rot_limited], dim=-1)
         de = self.x_c_dot - x_d_dot
 
         dde = self.Md_inv * (F_ext - self.Dd * de - self.Kd * e)
@@ -33,12 +54,12 @@ class CartesianAdmittanceControllerWarp:
 
         self.x_c_dot += ddxc * self.dt
 
-        # 安全保险丝：批量截断最大速度
-        self.x_c_dot[:, 0:3] = torch.clamp(self.x_c_dot[:, 0:3], -0.5, 0.5)
-        self.x_c_dot[:, 3:6] = torch.clamp(self.x_c_dot[:, 3:6], -1.0, 1.0)
+        # 安全保险丝：使用更保守的批量速度限幅，减少精密装配中的来回振荡
+        self.x_c_dot[:, 0:3] = torch.clamp(self.x_c_dot[:, 0:3], -self.max_trans_vel, self.max_trans_vel)
+        self.x_c_dot[:, 3:6] = torch.clamp(self.x_c_dot[:, 3:6], -self.max_rot_vel, self.max_rot_vel)
 
         self.x_c += self.x_c_dot * self.dt
-        return self.x_c
+        return self.x_c, x_d_limited
 
     def reset(self):
         self.x_c.zero_()
@@ -367,7 +388,7 @@ class Env(PiBotEnv):
                 self.eef_dn_controller.Dd = d_diag
 
             # 执行导纳运算
-            xc = self.eef_dn_controller.forward(
+            xc, self.xd = self.eef_dn_controller.forward(
                 x_d=self.xd,
                 F_ext=self.ctrl_f_ext_filtered,
                 x_d_dot=interp_dxd,

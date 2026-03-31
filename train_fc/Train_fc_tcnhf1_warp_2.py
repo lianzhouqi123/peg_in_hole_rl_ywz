@@ -77,7 +77,7 @@ config = {
     'gae_lambda': 0.95,
     'min_lr': 6e-6,
     'entropy_coef': 3e-3,
-    'target_kl': 0.05,
+    'target_kl': 0.06,
 
     'max_episodes': 200,
     'save_freq': 600,
