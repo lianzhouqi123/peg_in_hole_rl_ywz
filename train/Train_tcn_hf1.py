@@ -85,6 +85,9 @@ config = {
     'env_load_path': env_load_path,
     'step_max': 1000,
 
+    "pibot_file_name": "pibot_left.xml",
+    # "pibot_file_name": "pibot_left_2.xml",
+
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
@@ -191,6 +194,7 @@ def main():
             )
             real_action_t, _, _ = policy.get_actions(obs_tensor, deterministic=deterministic_test)
             action_np = real_action_t.cpu().numpy().squeeze()
+            policy_k = np.asarray(action_np[6:12], dtype=np.float32)
 
             # ==========================================
             # 【修改】：加入简单的 IK 计算异常保护
@@ -202,16 +206,16 @@ def main():
             except Exception as e:
                 print(f"   [警告] 物理引擎步进异常 (可能是 IK 无解): {e}")
                 done = True
+                next_obs = obs
                 info = {'is_success': False, 'ik_fail': True, 'pos_err': 99.0, 'force_norm': 0.0, 'ori_err': 99.0}
                 reward = -100.0
 
-            # current_force = info.get('force_norm', 0.0)
-            # current_pos_err = info.get('pos_err', 0.0)
-            # xwrench = info.get('xwrench', np.zeros([6]))
-            # k = info.get('k', np.zeros([6]))
-
-            # print(
-            #     f"   步数: {step:03d}/{max_steps} | 位置误差: {current_pos_err:.5f} m | 接触力: {current_force:7.2f} N, Fx:{xwrench[0]:7.3f}, Fy:{xwrench[1]:7.3f}, Fz:{xwrench[2]:7.3f}, Tx:{xwrench[3]:7.3f}, Ty:{xwrench[4]:7.3f}, Tz:{xwrench[5]:7.3f}, kx:{k[0]:7.3f}, ky:{k[1]:7.3f}, kz:{k[2]:7.3f}")
+            k_target = np.asarray(info.get('k_target', info.get('k', policy_k)), dtype=np.float32)
+            print(
+                f"   步数: {step:03d}/{max_steps} | "
+                f"policy_k: {np.array2string(policy_k, precision=3)} | "
+                f"k_target: {np.array2string(k_target, precision=3)}"
+            )
 
             episode_reward += reward
             obs = next_obs

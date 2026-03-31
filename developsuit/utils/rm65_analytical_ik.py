@@ -120,6 +120,7 @@ def rm65_analytical_ik(
     d6_tcp_m: float = 0.1612,
     prune_by_limits: bool = True,
     tol: float = 1e-9,
+    q_seed: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """
     Solve IK for RM65 under Modified DH parameters.
@@ -136,6 +137,11 @@ def rm65_analytical_ik(
     """
     P = rm65_params(d6_tcp_m=d6_tcp_m)
     a, alpha, d, offset, jlim = P["a"], P["alpha"], P["d"], P["offset"], P["jlim"]
+    if q_seed is not None:
+        q_seed = np.asarray(q_seed, dtype=float).reshape(-1)
+        if q_seed.size < 6:
+            raise ValueError("q_seed must have at least 6 elements.")
+        q_seed = q_seed[:6]
 
     # ------------------------------------------------------------
     # Step 1) Wrist center (sphere wrist decoupling)
@@ -248,13 +254,26 @@ def rm65_analytical_ik(
 
             if s5 < tol:
                 # Wrist singularity (q5 ~ 0 or pi): q4 and q6 are coupled.
-                # Choose q4 = 0, solve q6 from combined angle.
+                # Keep continuity with the seed wrist pose when available.
                 q5 = 0.0 if c5 > 0 else np.pi
-                # For q5=0, (q4+q6) can be extracted from (r31, r11)
                 phi = np.arctan2(r31, r11)
-                q4 = 0.0
-                q6 = phi
-                sols.append(np.array([q1, q2, q3, q4, q5, q6], dtype=float))
+                singular_solutions = []
+
+                if q_seed is not None:
+                    q4_seed = wrap_to_pi(q_seed[3])
+                    q6_seed = wrap_to_pi(q_seed[5])
+                    singular_solutions.append(
+                        np.array([q1, q2, q3, q4_seed, q5, wrap_to_pi(phi - q4_seed)], dtype=float)
+                    )
+                    singular_solutions.append(
+                        np.array([q1, q2, q3, wrap_to_pi(phi - q6_seed), q5, q6_seed], dtype=float)
+                    )
+                else:
+                    singular_solutions.append(np.array([q1, q2, q3, 0.0, q5, wrap_to_pi(phi)], dtype=float))
+
+                for sol in singular_solutions:
+                    if not any(np.allclose(sol, existing, atol=1e-8) for existing in sols):
+                        sols.append(sol)
             else:
                 q5 = np.arctan2(s5, c5)
                 q4 = np.arctan2(r33, r13)
@@ -304,7 +323,8 @@ def rm65_analytical_ik_quat(
     target_quat_wxyz: np.ndarray,
     *,
     d6_tcp_m: float = 0.1612,
-    prune_by_limits: bool = True
+    prune_by_limits: bool = True,
+    q_seed: np.ndarray | None = None,
 ) -> np.ndarray | None:
     target_pos = np.asarray(target_pos, dtype=float)
     target_quat_wxyz = np.asarray(target_quat_wxyz, dtype=float)
@@ -322,7 +342,7 @@ def rm65_analytical_ik_quat(
     # print("  target_R_world (first row) =", R[0])
     # =============================
 
-    return rm65_analytical_ik(target_pos, R, d6_tcp_m=d6_tcp_m, prune_by_limits=prune_by_limits)
+    return rm65_analytical_ik(target_pos, R, d6_tcp_m=d6_tcp_m, prune_by_limits=prune_by_limits, q_seed=q_seed)
 
 
 # =========================

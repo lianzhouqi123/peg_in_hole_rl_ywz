@@ -8,11 +8,11 @@ wp.init()
 device="cuda" if torch.cuda.is_available() else "cpu"
 
 class PiBot_left_warp:
-    def __init__(self, num_envs=1):
+    def __init__(self, num_envs=1, name="pibot_left.xml"):
         self.num_envs = num_envs
 
         # 加载 XML
-        xml_path = os.path.join(os.path.dirname(__file__), "pibot_left.xml")
+        xml_path = os.path.join(os.path.dirname(__file__), name)
         self.mj_model = mujoco.MjModel.from_xml_path(xml_path)
         self.mj_data = mujoco.MjData(self.mj_model)
 

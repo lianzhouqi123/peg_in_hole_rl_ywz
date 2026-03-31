@@ -104,7 +104,8 @@ class PiBotEnv:
         self.vise_base_pos_range = self.config.get("vise_base_pos_range", np.array([[-0.01, 0.01], [-0.01, 0.01], [0, 0]]))
 
         # 创建机器人
-        self.arm = PiBot_left()
+        pibot_name = config.get('pibot_file_name', "pibot_left.xml")
+        self.arm = PiBot_left(name=pibot_name)
         self.mjcf_model = self.arm.mjcf_model
         self.mjcf_model.option.timestep = self._timestep
         self.mjcf_model.option.gravity = g
