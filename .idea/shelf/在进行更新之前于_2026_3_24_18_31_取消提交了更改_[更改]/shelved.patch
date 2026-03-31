@@ -2,8 +2,8 @@ Index: .idea/shelf/_2026_3_12_22_17____.xml
 ===================================================================
 diff --git a/.idea/shelf/_2026_3_12_22_17____.xml b/.idea/shelf/_2026_3_12_22_17____.xml
 deleted file mode 100644
---- a/.idea/shelf/_2026_3_12_22_17____.xml	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ /dev/null	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
+--- a/.idea/shelf/_2026_3_12_22_17____.xml	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ /dev/null	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
 @@ -1,4 +0,0 @@
 -<changelist name="在进行更新之前于_2026_3_12_22_17_取消提交了更改_[更改]" date="1773325031734" recycled="true" deleted="true">
 -  <option name="PATH" value="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_3_12_22_17_取消提交了更改_[更改]/shelved.patch" />
@@ -14,8 +14,8 @@ Index: .idea/shelf/_2026_3_12_21_48____.xml
 ===================================================================
 diff --git a/.idea/shelf/_2026_3_12_21_48____.xml b/.idea/shelf/_2026_3_12_21_48____.xml
 deleted file mode 100644
---- a/.idea/shelf/_2026_3_12_21_48____.xml	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ /dev/null	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
+--- a/.idea/shelf/_2026_3_12_21_48____.xml	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ /dev/null	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
 @@ -1,4 +0,0 @@
 -<changelist name="在进行更新之前于_2026_3_12_21_48_取消提交了更改_[更改]" date="1773323325828" recycled="true" deleted="true">
 -  <option name="PATH" value="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_3_12_21_48_取消提交了更改_[更改]/shelved.patch" />
@@ -26,8 +26,8 @@ Index: .idea/shelf/在进行更新之前于_2026_3_12_21_38_取消提交了更�
 ===================================================================
 diff --git a/.idea/shelf/在进行更新之前于_2026_3_12_21_38_取消提交了更改_[更改]/shelved.patch b/.idea/shelf/在进行更新之前于_2026_3_12_21_38_取消提交了更改_[更改]/shelved.patch
 deleted file mode 100644
---- a/.idea/shelf/在进行更新之前于_2026_3_12_21_38_取消提交了更改_[更改]/shelved.patch	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ /dev/null	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
+--- a/.idea/shelf/在进行更新之前于_2026_3_12_21_38_取消提交了更改_[更改]/shelved.patch	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ /dev/null	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
 @@ -1,134 +0,0 @@
 -Index: testfile/demo_grasp_stock_left_warp.py
 -IDEA additional info:
@@ -167,8 +167,8 @@ Index: .idea/shelf/在进行更新之前于_2026_3_12_21_48_取消提交了更�
 ===================================================================
 diff --git a/.idea/shelf/在进行更新之前于_2026_3_12_21_48_取消提交了更改_[更改]/shelved.patch b/.idea/shelf/在进行更新之前于_2026_3_12_21_48_取消提交了更改_[更改]/shelved.patch
 deleted file mode 100644
---- a/.idea/shelf/在进行更新之前于_2026_3_12_21_48_取消提交了更改_[更改]/shelved.patch	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ /dev/null	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
+--- a/.idea/shelf/在进行更新之前于_2026_3_12_21_48_取消提交了更改_[更改]/shelved.patch	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ /dev/null	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
 @@ -1,109 +0,0 @@
 -Index: .idea/copilot.data.migration.edit.xml
 -===================================================================
@@ -283,8 +283,8 @@ Index: .idea/shelf/_2026_3_12_21_38____.xml
 ===================================================================
 diff --git a/.idea/shelf/_2026_3_12_21_38____.xml b/.idea/shelf/_2026_3_12_21_38____.xml
 deleted file mode 100644
---- a/.idea/shelf/_2026_3_12_21_38____.xml	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ /dev/null	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
+--- a/.idea/shelf/_2026_3_12_21_38____.xml	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ /dev/null	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
 @@ -1,4 +0,0 @@
 -<changelist name="在进行更新之前于_2026_3_12_21_38_取消提交了更改_[更改]" date="1773322736254" recycled="true" deleted="true">
 -  <option name="PATH" value="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_3_12_21_38_取消提交了更改_[更改]/shelved.patch" />
@@ -295,8 +295,8 @@ Index: .idea/shelf/在进行更新之前于_2026_3_12_22_17_取消提交了更�
 ===================================================================
 diff --git a/.idea/shelf/在进行更新之前于_2026_3_12_22_17_取消提交了更改_[更改]/shelved.patch b/.idea/shelf/在进行更新之前于_2026_3_12_22_17_取消提交了更改_[更改]/shelved.patch
 deleted file mode 100644
---- a/.idea/shelf/在进行更新之前于_2026_3_12_22_17_取消提交了更改_[更改]/shelved.patch	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ /dev/null	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
+--- a/.idea/shelf/在进行更新之前于_2026_3_12_22_17_取消提交了更改_[更改]/shelved.patch	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ /dev/null	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
 @@ -1,128 +0,0 @@
 -Index: train/Train_env3_warp.py
 -IDEA additional info:
@@ -434,8 +434,8 @@ Subsystem: com.intellij.openapi.diff.impl.patch.CharsetEP
 <+>UTF-8
 ===================================================================
 diff --git a/.idea/workspace.xml b/.idea/workspace.xml
---- a/.idea/workspace.xml	(revision b3718742230eb388c4a7e9ba3ee45ec7f4dbbcdb)
-+++ b/.idea/workspace.xml	(date 1774081789163)
+--- a/.idea/workspace.xml	(revision e0ac60a1ae1b1601524ac1310f4ef8bb4232644c)
++++ b/.idea/workspace.xml	(date 1774348279652)
 @@ -5,8 +5,13 @@
    </component>
    <component name="ChangeListManager">
@@ -451,124 +451,126 @@ diff --git a/.idea/workspace.xml b/.idea/workspace.xml
      </list>
      <option name="SHOW_DIALOG" value="false" />
      <option name="HIGHLIGHT_CONFLICTS" value="true" />
-@@ -62,6 +67,9 @@
+@@ -62,6 +67,10 @@
      &quot;Python.Train_env4_warp2.executor&quot;: &quot;Run&quot;,
      &quot;Python.Train_env4_warp_low_rdm.executor&quot;: &quot;Run&quot;,
      &quot;Python.Train_tcn1_warp_1.executor&quot;: &quot;Run&quot;,
 +    &quot;Python.Train_tcn2_warp.executor&quot;: &quot;Run&quot;,
 +    &quot;Python.Train_tcn3_warp.executor&quot;: &quot;Run&quot;,
 +    &quot;Python.Train_tcn4_warp.executor&quot;: &quot;Run&quot;,
++    &quot;Python.Train_tcn_hf2_warp.executor&quot;: &quot;Run&quot;,
      &quot;Python.demo_grasp_stock_left_warp.executor&quot;: &quot;Run&quot;,
      &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
      &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
-@@ -69,8 +77,8 @@
+@@ -69,8 +78,8 @@
      &quot;settings.editor.selected.configurable&quot;: &quot;preferences.sourceCode&quot;
    }
  }</component>
 -  <component name="RunManager" selected="Python.Train_tcn1_warp_1">
 -    <configuration name="Train_env3_warp2" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
-+  <component name="RunManager" selected="Python.Train_tcn4_warp">
-+    <configuration name="Train_env4_warp_low_rdm" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
-       <module name="peg_in_hole_rl_ywz" />
-       <option name="ENV_FILES" value="" />
-       <option name="INTERPRETER_OPTIONS" value="" />
-@@ -84,7 +92,7 @@
-       <option name="ADD_CONTENT_ROOTS" value="true" />
-       <option name="ADD_SOURCE_ROOTS" value="true" />
-       <option name="RUN_TOOL" value="" />
--      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env3_warp2.py" />
-+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp_low_rdm.py" />
-       <option name="PARAMETERS" value="" />
-       <option name="SHOW_COMMAND_LINE" value="false" />
-       <option name="EMULATE_TERMINAL" value="false" />
-@@ -93,7 +101,7 @@
-       <option name="INPUT_FILE" value="" />
-       <method v="2" />
-     </configuration>
--    <configuration name="Train_env4_warp" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
++  <component name="RunManager" selected="Python.Train_tcn_hf2_warp">
 +    <configuration name="Train_tcn1_warp_1" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
        <module name="peg_in_hole_rl_ywz" />
        <option name="ENV_FILES" value="" />
        <option name="INTERPRETER_OPTIONS" value="" />
-@@ -107,7 +115,7 @@
+@@ -84,7 +93,7 @@
        <option name="ADD_CONTENT_ROOTS" value="true" />
        <option name="ADD_SOURCE_ROOTS" value="true" />
        <option name="RUN_TOOL" value="" />
--      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp.py" />
+-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env3_warp2.py" />
 +      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn1_warp_1.py" />
        <option name="PARAMETERS" value="" />
        <option name="SHOW_COMMAND_LINE" value="false" />
        <option name="EMULATE_TERMINAL" value="false" />
-@@ -116,7 +124,7 @@
+@@ -93,7 +102,7 @@
        <option name="INPUT_FILE" value="" />
        <method v="2" />
      </configuration>
--    <configuration name="Train_env4_warp2" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+-    <configuration name="Train_env4_warp" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
 +    <configuration name="Train_tcn2_warp" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
        <module name="peg_in_hole_rl_ywz" />
        <option name="ENV_FILES" value="" />
        <option name="INTERPRETER_OPTIONS" value="" />
-@@ -130,7 +138,7 @@
+@@ -107,7 +116,7 @@
        <option name="ADD_CONTENT_ROOTS" value="true" />
        <option name="ADD_SOURCE_ROOTS" value="true" />
        <option name="RUN_TOOL" value="" />
--      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp2.py" />
+-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp.py" />
 +      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn2_warp.py" />
        <option name="PARAMETERS" value="" />
        <option name="SHOW_COMMAND_LINE" value="false" />
        <option name="EMULATE_TERMINAL" value="false" />
-@@ -139,7 +147,7 @@
+@@ -116,7 +125,7 @@
        <option name="INPUT_FILE" value="" />
        <method v="2" />
      </configuration>
--    <configuration name="Train_env4_warp_low_rdm" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+-    <configuration name="Train_env4_warp2" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
 +    <configuration name="Train_tcn3_warp" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
        <module name="peg_in_hole_rl_ywz" />
        <option name="ENV_FILES" value="" />
        <option name="INTERPRETER_OPTIONS" value="" />
-@@ -153,7 +161,7 @@
+@@ -130,7 +139,7 @@
        <option name="ADD_CONTENT_ROOTS" value="true" />
        <option name="ADD_SOURCE_ROOTS" value="true" />
        <option name="RUN_TOOL" value="" />
--      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp_low_rdm.py" />
+-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp2.py" />
 +      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn3_warp.py" />
        <option name="PARAMETERS" value="" />
        <option name="SHOW_COMMAND_LINE" value="false" />
        <option name="EMULATE_TERMINAL" value="false" />
-@@ -162,7 +170,7 @@
+@@ -139,7 +148,7 @@
        <option name="INPUT_FILE" value="" />
        <method v="2" />
      </configuration>
--    <configuration name="Train_tcn1_warp_1" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+-    <configuration name="Train_env4_warp_low_rdm" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
 +    <configuration name="Train_tcn4_warp" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
        <module name="peg_in_hole_rl_ywz" />
        <option name="ENV_FILES" value="" />
        <option name="INTERPRETER_OPTIONS" value="" />
-@@ -176,7 +184,7 @@
+@@ -153,7 +162,7 @@
        <option name="ADD_CONTENT_ROOTS" value="true" />
        <option name="ADD_SOURCE_ROOTS" value="true" />
        <option name="RUN_TOOL" value="" />
--      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn1_warp_1.py" />
+-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_env4_warp_low_rdm.py" />
 +      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn4_warp.py" />
        <option name="PARAMETERS" value="" />
        <option name="SHOW_COMMAND_LINE" value="false" />
        <option name="EMULATE_TERMINAL" value="false" />
-@@ -187,11 +195,11 @@
+@@ -162,7 +171,7 @@
+       <option name="INPUT_FILE" value="" />
+       <method v="2" />
+     </configuration>
+-    <configuration name="Train_tcn1_warp_1" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
++    <configuration name="Train_tcn_hf2_warp" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+       <module name="peg_in_hole_rl_ywz" />
+       <option name="ENV_FILES" value="" />
+       <option name="INTERPRETER_OPTIONS" value="" />
+@@ -176,7 +185,7 @@
+       <option name="ADD_CONTENT_ROOTS" value="true" />
+       <option name="ADD_SOURCE_ROOTS" value="true" />
+       <option name="RUN_TOOL" value="" />
+-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn1_warp_1.py" />
++      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train/Train_tcn_hf2_warp.py" />
+       <option name="PARAMETERS" value="" />
+       <option name="SHOW_COMMAND_LINE" value="false" />
+       <option name="EMULATE_TERMINAL" value="false" />
+@@ -187,11 +196,11 @@
      </configuration>
      <recent_temporary>
        <list>
++        <item itemvalue="Python.Train_tcn_hf2_warp" />
 +        <item itemvalue="Python.Train_tcn4_warp" />
 +        <item itemvalue="Python.Train_tcn2_warp" />
 +        <item itemvalue="Python.Train_tcn3_warp" />
          <item itemvalue="Python.Train_tcn1_warp_1" />
-         <item itemvalue="Python.Train_env4_warp_low_rdm" />
+-        <item itemvalue="Python.Train_env4_warp_low_rdm" />
 -        <item itemvalue="Python.Train_env4_warp2" />
 -        <item itemvalue="Python.Train_env3_warp2" />
 -        <item itemvalue="Python.Train_env4_warp" />
        </list>
      </recent_temporary>
    </component>
-@@ -290,7 +298,23 @@
+@@ -290,7 +299,31 @@
        <option name="project" value="LOCAL" />
        <updated>1773927706853</updated>
      </task>
@@ -589,7 +591,15 @@ diff --git a/.idea/workspace.xml b/.idea/workspace.xml
 +      <option name="project" value="LOCAL" />
 +      <updated>1774012242962</updated>
 +    </task>
-+    <option name="localTasksCounter" value="13" />
++    <task id="LOCAL-00013" summary="ywz_liaohe">
++      <option name="closed" value="true" />
++      <created>1774230034717</created>
++      <option name="number" value="00013" />
++      <option name="presentableId" value="LOCAL-00013" />
++      <option name="project" value="LOCAL" />
++      <updated>1774230034717</updated>
++    </task>
++    <option name="localTasksCounter" value="14" />
      <servers />
    </component>
    <component name="Vcs.Log.Tabs.Properties">
