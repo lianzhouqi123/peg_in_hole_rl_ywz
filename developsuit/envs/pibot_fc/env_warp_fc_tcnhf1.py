@@ -158,43 +158,65 @@ class Env(PiBotEnv):
 
         mask_2d = env_mask.unsqueeze(-1)
 
+        # 1. 调用父类重置底层物理状态 (这步会产生 self.sampled_idx)
         super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
 
         # ==========================================
-        # 🌟 新增：从离线数据中提取并应用 wrench_bias
+        # 🌟 修改点 1：提取并应用 wrench_bias
         # ==========================================
         loaded_wrench_bias = False
         if if_reset_data:
-            if hasattr(self, 'is_state_pool') and self.is_state_pool:
-                # 处理批量状态池 (.pt)
-                if 'wrench_bias' in self.state_pool:
-                    if hasattr(self, 'sampled_idx'):
-                        self.wrench_bias[:] = torch.where(mask_2d, self.state_pool['wrench_bias'][self.sampled_idx], self.wrench_bias)
-                        loaded_wrench_bias = True
-                    else:
-                        print("⚠️ 警告: 状态池包含 wrench_bias，但父类 PiBotEnv 未公开 sampled_idx，无法对齐加载！")
-            elif hasattr(self, 'reset_data') and self.reset_data is not None:
-                # 处理单状态恢复 (.npz)
-                if 'wrench_bias' in self.reset_data:
-                    wb_tgt = torch.tensor(self.reset_data['wrench_bias'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
-                    self.wrench_bias[:] = torch.where(mask_2d, wb_tgt, self.wrench_bias)
+            if hasattr(self, 'is_state_pool') and self.is_state_pool and 'wrench_bias' in self.state_pool:
+                if hasattr(self, 'sampled_idx'):
+                    self.wrench_bias[:] = torch.where(mask_2d, self.state_pool['wrench_bias'][self.sampled_idx], self.wrench_bias)
                     loaded_wrench_bias = True
+                else:
+                    print("⚠️ 警告: 状态池包含 wrench_bias，但父类未公开 sampled_idx，无法对齐加载！")
+            elif hasattr(self, 'reset_data') and self.reset_data is not None and 'wrench_bias' in self.reset_data:
+                wb_tgt = torch.tensor(self.reset_data['wrench_bias'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                self.wrench_bias[:] = torch.where(mask_2d, wb_tgt, self.wrench_bias)
+                loaded_wrench_bias = True
 
         self._refresh_wrench_clean_cache()
 
-        pos = self.xpose_left[:, 0:3]
-        quat = self.xpose_left[:, 3:7]
+        # 提取当前任务工具点坐标 (用于常规重置)
+        # 这里使用 grasp_pose 而不是 xpose_left，保证高层导纳目标与任务定义一致。
+        current_pose = self.grasp_pose
+        pos = current_pose[:, 0:3]
+        quat = current_pose[:, 3:7]
         rotvec = quat2axisangle(quat)
         new_xd = torch.cat([pos, rotvec], dim=-1)
 
-        self.xd = torch.where(mask_2d, new_xd, self.xd)
-        self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
-        self.eef_dn_controller.x_c = torch.where(mask_2d, new_xd, self.eef_dn_controller.x_c)
+        # ==========================================
+        # 🌟 修改点 2：高层导纳控制器状态的恢复与继承
+        # ==========================================
+        if if_reset_data and hasattr(self, 'is_state_pool') and self.is_state_pool and 'xd' in self.state_pool:
+            # 分支 A: 状态池加载，完全继承原有的虚拟弹簧误差势能
+            self.xd = torch.where(mask_2d, self.state_pool['xd'][self.sampled_idx], self.xd)
+            self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
+            self.eef_dn_controller.x_c = torch.where(mask_2d, self.state_pool['x_c'][self.sampled_idx], self.eef_dn_controller.x_c)
+            self.eef_dn_controller.x_c_dot = torch.where(mask_2d, self.state_pool['x_c_dot'][self.sampled_idx], self.eef_dn_controller.x_c_dot)
+        elif if_reset_data and hasattr(self, 'reset_data') and self.reset_data is not None and 'xd' in self.reset_data:
+            # 分支 B: 单点数据加载
+            xd_tgt = torch.tensor(self.reset_data['xd'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+            xc_tgt = torch.tensor(self.reset_data['x_c'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+            xc_dot_tgt = torch.tensor(self.reset_data['x_c_dot'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+            
+            self.xd = torch.where(mask_2d, xd_tgt, self.xd)
+            self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
+            self.eef_dn_controller.x_c = torch.where(mask_2d, xc_tgt, self.eef_dn_controller.x_c)
+            self.eef_dn_controller.x_c_dot = torch.where(mask_2d, xc_dot_tgt, self.eef_dn_controller.x_c_dot)
+        else:
+            # 分支 C: 常规重置，清空弹簧，锚定当前位置
+            self.xd = torch.where(mask_2d, new_xd, self.xd)
+            self.dxd_prev = torch.where(mask_2d, 0.0, self.dxd_prev)
+            self.eef_dn_controller.x_c = torch.where(mask_2d, new_xd, self.eef_dn_controller.x_c)
+            self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
 
         self.eef_dn_controller.Kd = torch.where(mask_2d, self.eef_dn_controller.default_Kd, self.eef_dn_controller.Kd)
         self.eef_dn_controller.Dd = torch.where(mask_2d, self.eef_dn_controller.default_Dd, self.eef_dn_controller.Dd)
         
-        # 🌟 动作缓存清零
+        # 动作缓存清零
         self.last_action_dxd = torch.where(mask_2d, 0.0, self.last_action_dxd)
         self.last_action_k = torch.where(mask_2d, self.eef_dn_controller.default_Kd, self.last_action_k)
 
@@ -245,7 +267,7 @@ class Env(PiBotEnv):
             self.eef_dn_controller.x_c_dot = torch.where(mask_2d, 0.0, self.eef_dn_controller.x_c_dot)
 
         # ==========================================
-        # 🌟 修改点：如果有导入的 bias，直接跳过这段重新采样逻辑
+        # 🌟 修改点 3：如果有导入的 bias，直接跳过空载步进
         # ==========================================
         if is_global_reset and not loaded_wrench_bias:
             self.wrench_bias.zero_()

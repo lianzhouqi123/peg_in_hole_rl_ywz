@@ -128,6 +128,7 @@ class Env(PiBotEnv):
         self.noise_v_linear = 0.0
         self.noise_v_angular = 0.0
         try:
+            # 这步会调用父类重置物理状态 (如果 if_reset_data=True，应该产生 self.sampled_idx)
             super().reset(
                 if_reset_data=if_reset_data,
                 if_vise_open_rdm=if_vise_open_rdm,
@@ -137,19 +138,35 @@ class Env(PiBotEnv):
             self.noise_v_linear = noise_v_linear
             self.noise_v_angular = noise_v_angular
 
-        current_pose = self.xpose_left[0]
+        current_pose = self.grasp_pose
         pos = current_pose[0:3]
         quat = current_pose[3:7]
         rotvec = quat2axisangle(quat).astype(np.float32, copy=False)
-        self.xd = np.concatenate([pos, rotvec]).astype(np.float32, copy=False)
+        new_xd = np.concatenate([pos, rotvec]).astype(np.float32, copy=False)
 
+        # ==========================================
+        # 🌟 修复点：根据是否加载离线数据来初始化控制器
+        # ==========================================
+        loaded_wrench_bias = False
+        if if_reset_data and hasattr(self, 'is_state_pool') and self.is_state_pool:
+            if hasattr(self, 'sampled_idx') and 'wrench_bias' in self.state_pool:
+                self.wrench_bias = self.state_pool['wrench_bias'][self.sampled_idx].numpy()
+                loaded_wrench_bias = True
+            elif 'wrench_bias' in self.state_pool:
+                print("警告: 状态池包含 wrench_bias，但 sampled_idx 未暴露，跳过对齐加载。")
+        elif if_reset_data and hasattr(self, 'reset_data') and self.reset_data is not None and 'wrench_bias' in self.reset_data:
+            self.wrench_bias = self.reset_data['wrench_bias'][:].astype(np.float32, copy=True)
+            loaded_wrench_bias = True
+
+        # 分支 C：常规重置，锚定当前位置
+        self.xd = new_xd.copy()
         self.dxd.fill(0.0)
         self.dxd_prev.fill(0.0)
         self.eef_dn_controller.reset()
         self.eef_dn_controller.x_c = self.xd.copy()
+
         self.eef_dn_controller.Kd = np.diag(self.default_kd)
         self.eef_dn_controller.Dd = np.diag(self.default_dd)
-
         self.last_action_dxd.fill(0.0)
         self.last_action_k = self.default_kd.copy()
 
@@ -184,11 +201,15 @@ class Env(PiBotEnv):
             self.last_action_dxd.fill(0.0)
             self.eef_dn_controller.x_c_dot.fill(0.0)
 
-        self.wrench_bias.fill(0.0)
-        for _ in range(10):
-            self.step_physics_only()
-            self.wrench_bias += self.xwrench_eef_left_raw.copy()
-        self.wrench_bias /= 10.0
+        # ==========================================
+        # 🌟 修复点：如果有读取到的偏置，跳过这 10 步空跑
+        # ==========================================
+        if not loaded_wrench_bias:
+            self.wrench_bias.fill(0.0)
+            for _ in range(10):
+                self.step_physics_only()
+                self.wrench_bias += self.xwrench_eef_left_raw.copy()
+            self.wrench_bias /= 10.0
 
         g_pose = self.grasp_pose
         i_pose = self.insert_pose

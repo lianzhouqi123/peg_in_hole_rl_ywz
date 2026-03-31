@@ -40,11 +40,11 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "101"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "103"
 # load_name = None
-# load_name = "_best"
-load_name = "_120"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_3e5.pt"
+load_name = "_best"
+# load_name = "_120"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -95,7 +95,8 @@ config = {
     'rl_dt': 0.05,
 
     'if_vise_open_rdm': False,
-    'if_vise_base_rdm': True,
+    "vise_open_dis": 0.0055,
+    'if_vise_base_rdm': False,
     'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
@@ -196,6 +197,8 @@ def main():
             real_action_t, _, _ = policy.get_actions(obs_tensor, deterministic=deterministic_test)
             action_np = real_action_t.cpu().numpy().squeeze()
             policy_k = np.asarray(action_np[6:12], dtype=np.float32)
+
+            # action_np = np.array([0, 0, 0, 0, 0, 0, 200, 200, 200, 200, 200, 200])
 
             # ==========================================
             # 【修改】：加入简单的 IK 计算异常保护

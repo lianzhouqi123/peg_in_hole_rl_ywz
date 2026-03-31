@@ -236,9 +236,10 @@ class PiBotEnv:
         """
         # 随机化虎钳夹角 偏置已71mm，0.0045对应80mm
         if if_vise_open_rdm:
-            self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0035)
+            # self.vise_open_dis = np.ones([2]) * np.random.uniform(0, 0.0035)
+            raise ValueError("没有维护，请再仔细规划")
         else:
-            self.vise_open_dis = np.ones([2]) * 0.0055  # 81mm
+            self.vise_open_dis = np.ones([2]) * self.config.get("vise_open_dis")  # 81mm
             
         if if_vise_base_rdm:
             x = np.random.uniform(self.vise_base_pos_range[0, 0], self.vise_base_pos_range[0, 1])
@@ -261,6 +262,7 @@ class PiBotEnv:
                 # 分支 A：从 .pt 状态池中随机抽样并转化为 NumPy
                 # ---------------------------------------------------
                 idx = np.random.randint(0, self.pool_size)
+                self.sampled_idx = idx
 
                 # 1. 恢复物理核心状态 (将 Torch Tensor 转为 NumPy Array)
                 self.physics.data.qpos[:] = self.state_pool['qpos'][idx].numpy()

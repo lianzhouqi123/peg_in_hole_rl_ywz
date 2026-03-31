@@ -105,6 +105,7 @@ class PiBotEnv:
         self._timestep = 0.002
         self.timestep_control = timestep_control
         self.config = config
+        self.vise_open_dis_value = torch.tensor(self.config.get("vise_open_dis"), dtype=torch.float32, device=device)
 
         # 创建机器人
         pibot_name = config.get('pibot_file_name', "pibot_fuchuang.xml")
@@ -358,8 +359,6 @@ class PiBotEnv:
             self._step_start = time.time()
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
-        sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
-        self.sampled_idx = sampled_idx
         if env_mask is None:
             env_mask = torch.ones(self.num_envs, dtype=torch.bool, device=device)
 
@@ -370,10 +369,11 @@ class PiBotEnv:
         # 独立变量随机化生成
         # ==========================================
         if if_vise_open_rdm:
-            rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
-            self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
+            # rand_vise = torch.empty(self.num_envs, dtype=torch.float32, device=device).uniform_(0.0, 0.0035)
+            # self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
+            raise ValueError("没有维护，请再仔细规划")
         else:
-            self.vise_open_dis = torch.where(env_mask, 0.006, self.vise_open_dis)
+            self.vise_open_dis = torch.where(env_mask, 0.0055, self.vise_open_dis)
 
         if if_vise_base_rdm:
             rand_base = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
@@ -400,6 +400,9 @@ class PiBotEnv:
         # ==========================================
         if if_reset_data:
             if hasattr(self, 'is_state_pool') and self.is_state_pool:
+                sampled_idx = torch.randint(0, self.pool_size, (self.num_envs,), device=device)
+                self.sampled_idx = sampled_idx
+                
                 # 分支 A：.pt 状态池 (极速抽样并用 where 覆盖)
                 self.qpos_torch[:] = torch.where(mask_2d, self.state_pool['qpos'][sampled_idx], self.qpos_torch)
                 self.qvel_torch[:] = torch.where(mask_2d, self.state_pool['qvel'][sampled_idx], self.qvel_torch)

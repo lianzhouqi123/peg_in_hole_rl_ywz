@@ -30,15 +30,15 @@ IK_D6_TCP_M = 0.161 + 0.2
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_3e5_2.pt"
-total_envs = 300000
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
+total_envs = 100000
 batch_size = 10000
 
 # 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, 最大圆锥倾角(rad)]
-pos_rdm_range = torch.tensor([[-0.01, 0.01], [-0.01, 0.01], [0.05, 0.06], [3 / 180 * np.pi, 0]], device=device)
+pos_rdm_range = torch.tensor([[-0.02, 0.02], [-0.02, 0.02], [0.06, 0.08], [5 / 180 * np.pi, 0]], device=device)
 config = {
     "vise_base_pos_range": np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 / 180 * np.pi, 5 / 180 * np.pi]]),
-    "stock_pose_init_range": np.array([[-0.005, 0.005]]),
+    "stock_pose_init_range": np.array([[-0.005, 0.015]]),
     "step_per_ik": 10,
     "step_move_max": 0.0003,
     "joint_step_max": np.deg2rad(0.05),
@@ -75,11 +75,11 @@ def _sample_pose_with_xy_yaw_torch(base_pose, pose_range):
     pose_range = torch.as_tensor(pose_range, dtype=torch.float32, device=device).reshape(1, 2)
     num_envs = base_pose.shape[0]
 
-    rand_pose = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
+    rand_pose = torch.zeros((num_envs, 1), dtype=torch.float32, device=device)
     rand_pose[:, 0].uniform_(float(pose_range[0, 0]), float(pose_range[0, 1]))
 
     sampled_pose = base_pose.clone()
-    sampled_pose[:, 3] += rand_pose[:, 0]
+    sampled_pose[:, 2] += rand_pose[:, 0]
 
     return sampled_pose
 
@@ -184,6 +184,18 @@ def _tensor_brief_str(tensor_row, precision=4):
     return np.array2string(arr, precision=precision, suppress_small=False)
 
 
+def _format_duration(seconds):
+    seconds = max(float(seconds), 0.0)
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = seconds - hours * 3600 - minutes * 60
+    if hours > 0:
+        return f"{hours:d}h {minutes:02d}m {secs:05.2f}s"
+    if minutes > 0:
+        return f"{minutes:d}m {secs:05.2f}s"
+    return f"{secs:.2f}s"
+
+
 def _ikine_analytical_left_with_mask(my_env, pose_d, env_ids=None):
     pose_d = pose_d.clone()
     pose_d[:, 3:7] = _normalize_quat_wxyz_torch(pose_d[:, 3:7])
@@ -244,6 +256,7 @@ def generate_state_pool(timestep_control=0.01):
     """
     分批次生成高动态离线状态池，防止显存溢出
     """
+    total_demo_start = time.perf_counter()
     num_batches = math.ceil(total_envs / batch_size)
     print(f"🚀 准备生成 {total_envs} 个状态库，将分为 {num_batches} 个批次执行，每批 {batch_size} 个环境...")
 
@@ -254,6 +267,7 @@ def generate_state_pool(timestep_control=0.01):
     fk_params = rm65_params_torch(d6_tcp_m=IK_D6_TCP_M, device=device, dtype=torch.float32)
 
     for batch_idx in range(num_batches):
+        batch_start_time = time.perf_counter()
         print(f"\n{'=' * 50}")
         print(f"🌟 正在处理第 {batch_idx + 1}/{num_batches} 批次")
         print(f"{'=' * 50}")
@@ -461,7 +475,7 @@ def generate_state_pool(timestep_control=0.01):
             # print("-" * 50)
 
         def sub_step_move_joint(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, f_grp=0, if_ik=True):
-            nonlocal target_x, target_q, target_arm_q
+            nonlocal target_x, target_q, target_arm_q, invalid_env_mask
 
             target_x_end = target_x_end.clone()
             target_x_end[:, 3:7] = _normalize_quat_wxyz_torch(target_x_end[:, 3:7])
@@ -474,6 +488,7 @@ def generate_state_pool(timestep_control=0.01):
                 target_arm_q_end = _wrap_joints_to_pi_torch(target_arm_q_end)
                 invalid_count = int((~valid_end_mask).sum().item())
                 if invalid_count > 0:
+                    invalid_env_mask = invalid_env_mask | (~valid_end_mask)
                     print(f"[JointSpace IK] failed to find a valid end joint target for {invalid_count} envs, keep their current targets.")
 
             t_start = time.perf_counter()
@@ -577,7 +592,7 @@ def generate_state_pool(timestep_control=0.01):
         pos_no_noise = my_env.insert_pose[:, 0:3] + torch.tensor([0.0, 0.0, 0.1], device=device)
         target_end = torch.cat([pos_no_noise, q_new], dim=-1)
         sub_step_move_joint(target_end, 3000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
-        sub_step_move(target_end_noisy, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, stage_name="move_to_insert_pose")
+        sub_step_move_joint(target_end_noisy, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
 
         print("6. 计算并提取最后时刻的力矩偏置 (wrench_bias)...")
         wrench_bias = torch.zeros((batch_size, 6), dtype=torch.float32, device=device)
@@ -622,7 +637,7 @@ def generate_state_pool(timestep_control=0.01):
         if dropped_env_count > 0:
             print(
                 f"[State Pool] drop {dropped_env_count} envs from batch {batch_idx + 1} "
-                "because task-space arc IK reported unreachable intermediate poses."
+                "because IK reported unreachable targets."
             )
 
         for key, tensor_data in batch_state_pool.items():
@@ -631,6 +646,18 @@ def generate_state_pool(timestep_control=0.01):
             global_state_pool[key].append(tensor_data[valid_env_mask].clone())
 
         envs_collected += saved_env_count
+
+        batch_duration = time.perf_counter() - batch_start_time
+        elapsed_total = time.perf_counter() - total_demo_start
+        avg_batch_duration = elapsed_total / float(batch_idx + 1)
+        remaining_batches = num_batches - batch_idx - 1
+        eta_seconds = avg_batch_duration * remaining_batches
+        print(
+            f"[Timing] batch {batch_idx + 1}/{num_batches} finished in {_format_duration(batch_duration)} | "
+            f"elapsed {_format_duration(elapsed_total)} | "
+            f"ETA {_format_duration(eta_seconds)} | "
+            f"saved {saved_env_count} envs, dropped {dropped_env_count} envs"
+        )
 
     if if_save_env:
         print(f"\n🔄 正在合并 {num_batches} 个批次的数据...")
@@ -641,6 +668,12 @@ def generate_state_pool(timestep_control=0.01):
         env_save_path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(final_state_pool, env_save_path)
         print(f"✅ 大功告成！总计 {envs_collected} 个环境的高动态全状态池已保存至:\n   {env_save_path}")
+
+    total_demo_duration = time.perf_counter() - total_demo_start
+    print(
+        f"[Timing] generate_state_pool finished in {_format_duration(total_demo_duration)} | "
+        f"collected {envs_collected} envs across {num_batches} batches"
+    )
 
 
 if __name__ == "__main__":

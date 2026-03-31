@@ -40,10 +40,10 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "101"
+save_file = RESULT_ROOT / "warp_train_fc" / "103"
 load_file_train = None
 load_name = None
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_3e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -79,8 +79,8 @@ config = {
     'entropy_coef': 3e-3,
     'target_kl': 0.05,
 
-    'max_episodes': 300,
-    'save_freq': 60,
+    'max_episodes': 200,
+    'save_freq': 600,
     'save_dir': save_file,
     'env_load_path': env_load_path,
     
@@ -90,6 +90,7 @@ config = {
     'rl_dt': 0.05,
 
     'if_vise_open_rdm': False,
+    "vise_open_dis": 0.0055,
     'if_vise_base_rdm': True,
     'vise_base_pos_range': np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "noise_v_linear": 0.0,
