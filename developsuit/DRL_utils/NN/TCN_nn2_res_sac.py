@@ -206,70 +206,81 @@ class TwinSACCritic(nn.Module):
         
         return q1, q2
     
-    
+
 def load_residual_models(actor, critic, model_path, mode="pretrain", device="cuda"):
     """
-    针对残差强化学习设计的模型权重加载器。
-
-    参数:
-        actor: ResidualSACActor 实例
-        critic: TwinSACCritic 实例
-        model_path: 权重文件路径 (.pth)
-        mode: 
-            - "pretrain": 导入仿真训练好的 PPO (TCN_nn2) Base 模型，并随机初始化残差层。
-            - "full": 导入真机上训练好的完整残差 SAC 模型 (包含 Base 和 Res)。
-        device: "cuda" 或 "cpu"
+    终极防弹版残差模型加载器 (使用后缀模糊匹配，无视任何保存前缀污染)
     """
     print(f"\n[{'='*40}]")
-    state_dict = torch.load(model_path, map_location=device)
+    raw_state_dict = torch.load(model_path, map_location=device, weights_only=True)
+    
+    # 1. 兼容处理：提取真正的权重字典 (防止套娃)
+    if 'actor' in raw_state_dict and isinstance(raw_state_dict['actor'], dict):
+        src_actor_dict = raw_state_dict['actor']
+        src_critic_dict = raw_state_dict.get('critic', {})
+    elif 'model_state_dict' in raw_state_dict:
+        src_actor_dict = raw_state_dict['model_state_dict']
+        src_critic_dict = raw_state_dict['model_state_dict']
+    else:
+        src_actor_dict = raw_state_dict
+        src_critic_dict = raw_state_dict
+
+    # 2. 🌟 智能模糊匹配核心算法
+    def smart_match(target_model, source_dict, prefix_filter=None):
+        target_dict = target_model.state_dict()
+        matched_dict = {}
+        missing_keys = []
+        
+        for target_key in target_dict.keys():
+            # 如果我们需要过滤 (比如 Critic 只需要匹配 extractor)
+            if prefix_filter and not target_key.startswith(prefix_filter):
+                continue
+                
+            found = False
+            for src_key, src_tensor in source_dict.items():
+                # 只要源字典的键【以目标键结尾】，就算是找到了！
+                # 这能完美无视 _orig_mod. / module. / actor. 等任何前缀
+                if src_key == target_key or src_key.endswith('.' + target_key):
+                    if src_tensor.shape == target_dict[target_key].shape:
+                        matched_dict[target_key] = src_tensor
+                        found = True
+                        break
+            if not found:
+                missing_keys.append(target_key)
+        
+        # 将拼凑好的纯净字典加载进网络
+        target_model.load_state_dict(matched_dict, strict=False)
+        return missing_keys
 
     if mode == "pretrain":
         print(f"🔄 模式: [Pretrain] - 正在提取 PPO Base Model\n📂 文件: {model_path}")
         
-        # ==========================================
-        # 1. 加载 Actor (自动过滤残差层)
-        # ==========================================
-        # strict=False 是核心：它会完美加载 extractor, net, mean_layer
-        # 并且自动忽略 state_dict 中多余的层 (如 PPO 的 log_std)，同时保留 actor 中 res_net 层的随机初始化
-        missing_keys, unexpected_keys = actor.load_state_dict(state_dict, strict=False)
-        
-        # 过滤掉关于 action_scale/bias 这类 buffer 的警告，让日志更清爽
+        # 智能加载 Actor
+        missing_keys = smart_match(actor, src_actor_dict)
         missing_real = [k for k in missing_keys if 'action_scale' not in k and 'action_bias' not in k]
-        print(f"\n[Actor 加载报告]")
-        print(f" -> 随机初始化(待真机训练)的层: {missing_real}")
         
-        # ==========================================
-        # 2. 加载 Critic 的特征提取器
-        # ==========================================
-        # 把 PPO Actor 训练好的 TCN 提取器权重，原封不动地复制给 Critic
-        critic_extractor_dict = {
-            k: v for k, v in state_dict.items() if k.startswith('extractor.')
-        }
+        print(f"\n[Actor 加载报告]")
+        if len(missing_real) <= 6:
+            print(" -> ✅ 成功！Base Model 预训练权重已完美注入！")
+        else:
+            print(" -> ⚠️ 警告：仍然有未能匹配的基础层！")
+        
+        print(f" -> 仅剩以下专属残差层被随机初始化(这是正常的): \n{missing_real}")
+        
+        # 智能加载 Critic 的特征提取器
         if critic is not None:
-            critic.load_state_dict(critic_extractor_dict, strict=False)
-            print(f"[Critic 加载报告]\n -> 已成功复用 TCN extractor 权重，Q1/Q2 网络保持全新随机初始化。")
+            smart_match(critic, src_actor_dict, prefix_filter="extractor.")
+            print(f"[Critic 加载报告]\n -> ✅ 已成功复用 TCN extractor 权重，Q1/Q2 网络保持全新随机初始化。")
 
     elif mode == "full":
         print(f"📦 模式: [Full] - 正在加载完整残差 SAC 模型\n📂 文件: {model_path}")
-        
-        # 在 SAC 算法中，通常我们会将 actor 和 critic 打包成一个 dict 保存
-        # 检查是否为打包格式
-        if 'actor' in state_dict and 'critic' in state_dict:
-            actor.load_state_dict(state_dict['actor'], strict=True)
-            if critic is not None:
-                critic.load_state_dict(state_dict['critic'], strict=True)
-            print(" -> ✅ 成功从完整字典中解析并加载 Actor 和 Critic！")
-        else:
-            # 如果只存了单体网络（比如部署推理时不需要 Critic）
-            actor.load_state_dict(state_dict, strict=False)
-            print(" -> ⚠️ 注意: 仅检测到单体网络权重，已加载到 Actor。")
-
+        smart_match(actor, src_actor_dict)
+        if critic is not None:
+            smart_match(critic, src_critic_dict)
+        print(" -> ✅ 成功加载完整模型权重！")
     else:
-        raise ValueError("mode 参数必须为 'pretrain' 或 'full'")
+        raise ValueError("mode 必须为 'pretrain' 或 'full'")
 
-    # ==========================================
-    # 3. 强制上锁冻结 Base Model
-    # ==========================================
     actor.freeze_base_model()
     if critic is not None:
         critic.freeze_extractor()

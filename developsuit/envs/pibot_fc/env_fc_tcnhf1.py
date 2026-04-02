@@ -276,6 +276,44 @@ class Env(PiBotEnv):
 
     def step(self, action, if_change_k=True):
         action = np.asarray(action, dtype=np.float32)
+
+        # ==========================================
+        # 🌟 终极防爆盾：环境级动作合法性保护
+        # 拦截由于网络梯度爆炸导致的 NaN 或 Inf 动作
+        # ==========================================
+        if np.isnan(action).any() or np.isinf(action).any():
+            print("\n🚨 [环境级保护触发] 接收到非法的 NaN 或 Inf 动作！强行截断当前回合。")
+            
+            # 返回当前观测状态，不让错误的动作污染物理引擎
+            next_obs = self.get_observation() 
+            # 给予严厉惩罚
+            reward = float(self.penalty_reward)
+            done = True
+            
+            # 伪造一个安全的 info 字典返回
+            info = {
+                "is_success": False,
+                "ik_fail": False,
+                "drop_fail": False,
+                "runaway_fail": False,
+                "invalid_action_fail": True,  # 新增一个死因标志
+                "time_limit": False,
+                "pos_err": 99.0,
+                "dist_xy": 99.0,
+                "ori_err": 99.0,
+                "force_norm": 0.0,
+                "penalty_scale": 1.0,
+                "r_z_approach": 0.0,
+                "r_components": (0.0, 0.0, 0.0, 0.0, 0.0),
+                "k": self.last_action_k.copy(),
+                "k_target": self.last_action_k.copy(),
+                "k_applied_final": self.last_action_k.copy(),
+                "k_applied_min": self.last_action_k.copy(),
+                "k_applied_max": self.last_action_k.copy(),
+            }
+            return next_obs, reward, done, info
+        # ==========================================
+
         if action.ndim > 1:
             action = action.reshape(-1)
         else:

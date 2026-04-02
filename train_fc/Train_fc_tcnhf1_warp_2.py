@@ -79,7 +79,7 @@ config = {
     'entropy_coef': 3e-3,
     'target_kl': 0.06,
 
-    'max_episodes': 200,
+    'max_episodes': 120,
     'save_freq': 600,
     'save_dir': save_file,
     'env_load_path': env_load_path,

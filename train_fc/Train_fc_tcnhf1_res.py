@@ -35,7 +35,7 @@ torch._dynamo.disable()
 # 导入残差 SAC 训练链路
 # ==========================================
 from developsuit.envs.pibot_fc.env_fc_tcnhf1 import Env
-from developsuit.DRL_utils.NN.TCN_nn2_res_sac import ResidualSACActor, TwinSACCritic
+from developsuit.DRL_utils.NN.TCN_nn2_res_sac import ResidualSACActor, TwinSACCritic, load_residual_models
 from developsuit.DRL_utils.SAC.Policy import SAC
 from developsuit.DRL_utils.Buffer.buffer_tcn_sac import SACReplayBufferWarp
 from developsuit.DRL_utils.runner.runner_tcn_res_sac import run_sac_residual_training
@@ -56,7 +56,7 @@ ppo_pretrain_file = RESULT_ROOT / "warp_train_fc" / "104" / "actor_best.pth"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
 
 show_mode = "no_show"
-show_mode = "show"
+# show_mode = "show"
 
 # 测试选项
 test_episodes = 20
@@ -83,7 +83,7 @@ config = {
     "hidden_dim": 256,
 
     # 🌟 残差动作安全锁
-    "res_action_ratio": 0.,
+    "res_action_ratio": 0.2,
     'step_max': 120,
 
     # 🌟 SAC 训练核心参数
@@ -106,7 +106,7 @@ config = {
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
-    'rl_dt': 0.06,
+    'rl_dt': 0.05,
 
     'if_vise_open_rdm': False,
     "vise_open_dis": 0.0055,
@@ -152,43 +152,6 @@ def show_first_episode_wrench_plot_figure(step_ids, xwrench_list, xwrench_clean_
     fig2.tight_layout()
 
     plt.show()
-
-
-def load_residual_models(actor, critic, model_path, mode="pretrain", device="cuda"):
-    print(f"\n[{'=' * 40}]")
-    state_dict = torch.load(model_path, map_location=device, weights_only=True)
-
-    if mode == "pretrain":
-        print(f"🔄 模式: [Pretrain] - 正在提取 PPO Base Model\n📂 文件: {model_path}")
-
-        missing_keys, _ = actor.load_state_dict(state_dict, strict=False)
-        missing_real = [k for k in missing_keys if "action_scale" not in k and "action_bias" not in k]
-        print(f"[Actor 加载报告]\n -> 随机初始化(待真机训练)的层: {missing_real}")
-
-        critic_extractor_dict = {k: v for k, v in state_dict.items() if k.startswith("extractor.")}
-        if critic is not None:
-            critic.load_state_dict(critic_extractor_dict, strict=False)
-            print("[Critic 加载报告]\n -> 已成功复用 TCN extractor 权重，Q1/Q2 保持全新随机初始化。")
-
-    elif mode == "full":
-        print(f"📦 模式: [Full] - 正在加载完整残差 SAC 模型\n📂 文件: {model_path}")
-        if "actor" in state_dict and "critic" in state_dict:
-            actor.load_state_dict(state_dict["actor"], strict=True)
-            if critic is not None:
-                critic.load_state_dict(state_dict["critic"], strict=True)
-        else:
-            actor.load_state_dict(state_dict, strict=False)
-    else:
-        raise ValueError("mode 必须为 'pretrain' 或 'full'")
-
-    actor.freeze_base_model()
-    if critic is not None:
-        critic.freeze_extractor()
-    print("❄️ Base Model 和 时序特征提取器 已全部锁定 (requires_grad=False)！")
-    print(f"[{'=' * 40}]\n")
-
-    return actor, critic
-
 
 def main():
     save_file.mkdir(parents=True, exist_ok=True)
