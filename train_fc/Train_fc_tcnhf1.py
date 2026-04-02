@@ -6,6 +6,7 @@ import numpy as np
 import inspect
 from pathlib import Path
 from datetime import datetime
+import matplotlib.pyplot as plt
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -40,7 +41,7 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "105"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "104"
 # load_name = None
 load_name = "_best"
 # load_name = "_120"
@@ -55,10 +56,12 @@ deterministic_test = True
 done_stop = False
 # done_stop = True
 done_sleep = True
+show_first_episode_wrench_plot = True
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # ================= 1. 统一超参数配置 =================
+test_episodes = 1
 config = {
     'num_envs': 2048,
 
@@ -110,6 +113,32 @@ config = {
     'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
     'max_delay_steps': 1,
 }
+def show_first_episode_wrench_plot_figure(step_ids, xwrench_list, xwrench_clean_list):
+    xwrench_array = np.asarray(xwrench_list, dtype=np.float32)
+    xwrench_clean_array = np.asarray(xwrench_clean_list, dtype=np.float32)
+    labels = ["Fx", "Fy", "Fz", "Tx", "Ty", "Tz"]
+
+    fig1, ax1 = plt.subplots(figsize=(10, 5), dpi=150)
+    for dim, label in enumerate(labels):
+        ax1.plot(step_ids, xwrench_array[:, dim], label=label, linewidth=1.5)
+    ax1.set_xlabel("Step")
+    ax1.set_ylabel("xwrench")
+    ax1.set_title("First Episode xwrench Trace")
+    ax1.grid(True, alpha=0.3)
+    ax1.legend(ncol=3)
+    fig1.tight_layout()
+
+    fig2, ax2 = plt.subplots(figsize=(10, 5), dpi=150)
+    for dim, label in enumerate(labels):
+        ax2.plot(step_ids, xwrench_clean_array[:, dim], label=label, linewidth=1.5)
+    ax2.set_xlabel("Step")
+    ax2.set_ylabel("xwrench_clean")
+    ax2.set_title("First Episode xwrench_clean Trace")
+    ax2.grid(True, alpha=0.3)
+    ax2.legend(ncol=3)
+    fig2.tight_layout()
+
+    plt.show()
 
 def main():
     # ================= 2. 实例化对象 =================
@@ -179,7 +208,10 @@ def main():
     if env_load_path:
         env.load_environment_state(env_load_path)
     
-    test_episodes = 20
+    first_episode_step_ids = []
+    first_episode_xwrench = []
+    first_episode_xwrench_clean = []
+
     for episode in range(1, test_episodes + 1):
         env.reset(if_reset_data=True, if_vise_open_rdm=config.get('if_vise_open_rdm'), if_vise_base_rdm=config.get('if_vise_base_rdm'))
         obs = env.get_observation()
@@ -221,6 +253,13 @@ def main():
                 f"k_target: {np.array2string(k_target, precision=3)}"
             )
 
+            if episode == 1:
+                current_xwrench = np.asarray(env.xwrench_eef_left, dtype=np.float32).copy()
+                current_xwrench_clean = np.asarray(env.xwrench_clean, dtype=np.float32).copy()
+                first_episode_step_ids.append(step)
+                first_episode_xwrench.append(current_xwrench)
+                first_episode_xwrench_clean.append(current_xwrench_clean)
+
             episode_reward += reward
             obs = next_obs
 
@@ -250,6 +289,13 @@ def main():
                     input("按 Enter 键继续下一次测试...")
 
                 break
+
+        if episode == 1 and show_first_episode_wrench_plot and first_episode_step_ids:
+            show_first_episode_wrench_plot_figure(
+                first_episode_step_ids,
+                first_episode_xwrench,
+                first_episode_xwrench_clean,
+            )
 
 if __name__ == '__main__':
     main()

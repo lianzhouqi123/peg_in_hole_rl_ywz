@@ -7,6 +7,10 @@ import numpy as np
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+# ==========================================
+# 兼容 dm_control 的 RewardScaling
+# 自动处理 Numpy/Tensor 转换，支持单环境与并行环境
+# ==========================================
 class BatchedRewardScaling:
     def __init__(self, num_envs, gamma=0.99):
         self.gamma = gamma
@@ -17,6 +21,9 @@ class BatchedRewardScaling:
         self.batch_count = torch.tensor(num_envs, dtype=torch.float32, device=device)
 
     def __call__(self, reward):
+        if not isinstance(reward, torch.Tensor):
+            reward = torch.as_tensor(reward, dtype=torch.float32, device=device)
+            
         self.R = self.gamma * self.R + reward
         batch_mean = self.R.mean()
         batch_var = self.R.var(unbiased=False)
@@ -35,54 +42,80 @@ class BatchedRewardScaling:
         return reward / (torch.sqrt(safe_var) + 1e-8)
 
     def reset(self, done_mask):
+        if not isinstance(done_mask, torch.Tensor):
+            done_mask = torch.as_tensor(done_mask, dtype=torch.bool, device=device)
         self.R[done_mask] = 0.0
 
     def get_para(self):
         return [self.count.item(), self.running_mean.item(), torch.sqrt(self.running_var).item()]
 
 # ==========================================
-# 🌟 全新残差 SAC Runner
+# 提取 dm_control info 字典的工具函数
 # ==========================================
-def run_sac_residual_training(env, sac, base_model, buffer, config):
-    max_episodes = config.get('max_episodes', 2000)
-    num_steps = config.get('num_steps', env.step_max)
-    gamma = config.get('gamma', 0.99)
-    save_dir = config.get('save_dir', './result/sac_residual_train/')
-    save_freq = config.get('save_freq', 50)
-    env_load_path = config.get('env_load_path')
-    if_vise_open_rdm = config.get('if_vise_open_rdm')
-    if_vise_base_rdm = config.get('if_vise_base_rdm')
+def parse_info(info, num_envs):
+    """鲁棒地从 dm_control 的 info 中提取死因，支持单环境和 VecEnv 的 List[Dict]"""
+    if isinstance(info, (list, tuple)):
+        time_limit = torch.tensor([i.get('time_limit', False) for i in info], dtype=torch.bool, device=device)
+        is_success = torch.tensor([i.get('is_success', False) for i in info], dtype=torch.bool, device=device)
+        ik_fail = torch.tensor([i.get('ik_fail', False) for i in info], dtype=torch.bool, device=device)
+        drop_fail = torch.tensor([i.get('drop_fail', False) for i in info], dtype=torch.bool, device=device)
+        pos_err = torch.tensor([i.get('pos_err', 0.0) for i in info], dtype=torch.float32, device=device)
+    else:
+        # 单一环境字典广播
+        time_limit = torch.full((num_envs,), info.get('time_limit', False), dtype=torch.bool, device=device)
+        is_success = torch.full((num_envs,), info.get('is_success', False), dtype=torch.bool, device=device)
+        ik_fail = torch.full((num_envs,), info.get('ik_fail', False), dtype=torch.bool, device=device)
+        drop_fail = torch.full((num_envs,), info.get('drop_fail', False), dtype=torch.bool, device=device)
+        pos_err = torch.full((num_envs,), info.get('pos_err', 0.0), dtype=torch.float32, device=device)
+        
+    return time_limit, is_success, ik_fail, drop_fail, pos_err
 
-    # 🌟 SAC 专属超参数
-    # 决定每跑完一个 Episode，从经验池里抽多少次 Batch 进行更新
+# ==========================================
+# 🌟 全新 dm_control 残差 SAC Runner
+# ==========================================
+def run_sac_residual_training(env, sac, buffer, config):
+    """
+    注意: 不再需要传入 base_model，因为它已经内嵌在 sac.actor 中并被冻结！
+    """
+    max_episodes = config.get('max_episodes', 2000)
+    num_steps = config.get('num_steps', getattr(env, 'step_max', 200))
+    gamma = config.get('gamma', 0.99)
+    save_dir = config.get('save_dir', './result/dm_sac_residual_train/')
+    save_freq = config.get('save_freq', 50)
+    if_reset_data = config.get('if_reset_data', bool(config.get('env_load_path')))
+    if_vise_open_rdm = config.get('if_vise_open_rdm', False)
+    if_vise_base_rdm = config.get('if_vise_base_rdm', False)
+    
+    # SAC 专属超参数：决定每跑完一个 Episode，从经验池抽多少次 Batch 更新
     num_updates_per_episode = config.get('num_updates', 200)
 
-    # 🌟 时序拆分：非对称观测维度
+    # 观测维度配置
     history_len = config['history_len']
-    # 注意：你需要在这传入基准和残差分别的单帧维度
+    # 你的统一提取器接受全观测输入
     full_single_obs_dim = config.get('full_single_obs_dim', 18)
-    res_single_obs_dim = config.get('res_single_obs_dim', 12)
 
-    num_envs = env.num_envs
+    # dm_control 兼容：检测环境数量
+    num_envs = getattr(env, 'num_envs', 1)
     os.makedirs(save_dir, exist_ok=True)
-    print(f"🚀 开始 Warp 并行 SAC 残差训练，环境数: {num_envs}，运行在设备: {device}")
+    print(f"🚀 开始 dm_control 并行 SAC 残差训练，环境数: {num_envs}，运行在设备: {device}")
+
+    def reset_env():
+        env.reset(
+            if_reset_data=if_reset_data,
+            if_vise_open_rdm=if_vise_open_rdm,
+            if_vise_base_rdm=if_vise_base_rdm,
+        )
 
     start_time_sec = time.time()
     reward_scal = BatchedRewardScaling(num_envs=num_envs, gamma=gamma)
-
-    env.load_environment_state(env_load_path)
-    env.reset(if_reset_data=True, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm)
-
-    # 1. 获取初始双轨观测
-    flat_full_obs = env.get_observation()
-    flat_res_obs = env.get_residual_observation()
 
     reward_list = []
     best_avg_success_rate = 0.0
     success_rate_history = []
 
-    # 确保基准模型（Teacher）永远处于冻结评估模式
-    base_model.prep_rollout()
+    # 1. 初始化 dm_control 环境 (获取 Numpy array)
+    reset_env()
+    obs = env.get_observation()
 
     for episode in range(1, max_episodes + 1):
         sac.prep_rollout()
@@ -96,74 +129,82 @@ def run_sac_residual_training(env, sac, base_model, buffer, config):
         epoch_done_count = torch.tensor(0, dtype=torch.long, device=device)
  
         for step in range(num_steps):
-            # 🌟 2. 重塑双轨 3D 序列
-            full_obs_seq = flat_full_obs.reshape(num_envs, history_len, full_single_obs_dim)
-            res_obs_seq = flat_res_obs.reshape(num_envs, history_len, res_single_obs_dim)
+            # ==========================================
+            # 🌟 2. 观测：Numpy -> Tensor -> Reshape 时序
+            # ==========================================
+            obs_tensor = torch.as_tensor(obs, dtype=torch.float32, device=device)
+            # 处理单环境维度缺失的情况
+            if obs_tensor.dim() == 1:
+                obs_tensor = obs_tensor.unsqueeze(0)
+            obs_seq = obs_tensor.reshape(num_envs, history_len, full_single_obs_dim)
 
             # ==========================================
-            # 🌟 双驾驶员行动阶段
+            # 🌟 3. 决策：SAC 内部自动融合 Base + Res
             # ==========================================
-            # 主驾驶 (基准网络)：上帝视角，绝对确定性输出 12 维宏观动作
-            # 兼容旧 PPO 接口，只取 actions；teacher 包装内部已经使用 inference_mode。
-            base_action, _, _ = base_model.get_actions(full_obs_seq, deterministic=True)
+            # 传入完整观测，actor 会输出相加后的 total_action
+            total_action = sac.get_actions(obs_seq, deterministic=False)
             
-            # 副驾驶 (SAC 残差网络)：瞎子视角，带有探索噪声的输出 6 维微调速度
-            res_action = sac.get_actions(res_obs_seq, deterministic=False)
+            # 转回 Numpy 供 dm_control 使用
+            action_np = total_action.cpu().numpy()
+            if num_envs == 1:
+                action_np = action_np.squeeze(0)
 
             # ==========================================
-            # 🌟 物理环境执行
+            # 🌟 4. 物理环境执行 (CPU)
             # ==========================================
-            next_flat_res_obs, reward, done, info = env.step(residual_action=res_action, base_action=base_action)
+            # dm_control env 接收 total_action 即可，无需知道是组合出来的
+            next_obs, reward, done, info = env.step(action_np)
+
+            # 解析结果并上 GPU
+            next_obs_tensor = torch.as_tensor(next_obs, dtype=torch.float32, device=device)
+            if next_obs_tensor.dim() == 1:
+                next_obs_tensor = next_obs_tensor.unsqueeze(0)
+            next_obs_seq = next_obs_tensor.reshape(num_envs, history_len, full_single_obs_dim)
+
+            reward_tensor = torch.as_tensor(reward, dtype=torch.float32, device=device)
+            done_tensor = torch.as_tensor(done, dtype=torch.bool, device=device)
             
-            # 提取下一帧的主驾驶观测
-            next_flat_full_obs = info['full_obs']
-            next_res_obs_seq = next_flat_res_obs.reshape(num_envs, history_len, res_single_obs_dim)
-
-            time_limit_mask = info.get('time_limit', torch.zeros_like(done, dtype=torch.bool))
-            scaled_reward = reward_scal(reward)
+            time_limit, is_success, ik_fail, drop_fail, pos_err = parse_info(info, num_envs)
+            scaled_reward = reward_scal(reward_tensor)
 
             # ==========================================
-            # 🌟 存入 Off-Policy 经验回放池
-            # SAC Buffer 只需要存: (obs, action, reward, next_obs, done)
-            # 注意：存的是残差观测和残差动作！
+            # 🌟 5. 存入 Off-Policy 经验回放池
             # ==========================================
-            terminated = done & (~time_limit_mask)
+            terminated = done_tensor & (~time_limit)
             buffer.push(
-                obs=res_obs_seq,
-                action=res_action,
+                obs=obs_seq,
+                action=total_action,  # 保存总动作，供 Critic 评估
                 reward=scaled_reward,
-                next_obs=next_res_obs_seq,
+                next_obs=next_obs_seq,
                 done=terminated
             )
 
-            current_episode_reward += reward
-            timeout_mask = time_limit_mask
+            current_episode_reward += reward_tensor
 
             # GPU 端统计死因
-            reset_counts[0] += info['is_success'].sum()
-            reset_counts[1] += info['ik_fail'].sum()
-            reset_counts[2] += info['drop_fail'].sum()
-            reset_counts[3] += timeout_mask.sum()
+            reset_counts[0] += is_success.sum()
+            reset_counts[1] += ik_fail.sum()
+            reset_counts[2] += drop_fail.sum()
+            reset_counts[3] += time_limit.sum()
 
-            epoch_done_reward_sum += torch.where(done, current_episode_reward, 0.0).sum()
-            if 'pos_err' in info:
-                valid_err = torch.nan_to_num(info['pos_err'], nan=0.0)
-                epoch_done_pos_err_sum += torch.where(done, valid_err, 0.0).sum()
-            epoch_done_count += done.sum()
+            epoch_done_reward_sum += torch.where(done_tensor, current_episode_reward, 0.0).sum()
+            valid_err = torch.nan_to_num(pos_err, nan=0.0)
+            epoch_done_pos_err_sum += torch.where(done_tensor, valid_err, 0.0).sum()
+            epoch_done_count += done_tensor.sum()
 
-            current_episode_reward = torch.where(done, 0.0, current_episode_reward)
-            reward_scal.reset(done)
+            current_episode_reward = torch.where(done_tensor, 0.0, current_episode_reward)
+            reward_scal.reset(done_tensor)
 
-            # ==========================================
-            # 隐式环境复位
-            # ==========================================
-            # 始终走 masked reset，避免 done.any() 触发 host 同步。
-            env.reset(if_reset_data=True, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=done)
-            flat_full_obs = env.get_observation()
-            flat_res_obs = env.get_residual_observation()
+            obs = next_obs
+
+            # dm_control 的 VectorEnv 通常具备 auto_reset，
+            # 如果是自定义的单环境且 done 了，这里需要手动 env.reset()
+            if num_envs == 1 and done_tensor.item():
+                reset_env()
+                obs = env.get_observation()
 
         # ==========================================
-        # 回合结束：集中进行 SAC 离线更新
+        # 🌟 6. 回合结束：集中进行 SAC 离线更新
         # ==========================================
         episode_stats_cpu = torch.cat([
             reset_counts.to(torch.float32),
@@ -184,11 +225,9 @@ def run_sac_residual_training(env, sac, base_model, buffer, config):
             reward_list.append(reward_list[-1] if len(reward_list) > 0 else 0.0)
             avg_pos_err = float('nan')
 
-        # 🌟 SAC 狂暴更新模式：不再需要清空 Buffer，每次从历史池子里随机捞数据更新！
+        # 🌟 抽取历史池数据，高强度更新残差网络和 Critic
         sac.prep_training()
         sac.train(buffer, num_updates=num_updates_per_episode)
-        
-        # SAC 不需要学习率衰减，因此去掉了 lr_decay
 
         log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
                               reward_list, counts_cpu, avg_pos_err)
@@ -215,7 +254,7 @@ def run_sac_residual_training(env, sac, base_model, buffer, config):
 
 def log_training_progress(episode, max_episodes, t_cost, train_start_time,
                           reward_list, counts_cpu, avg_pos_err):
-    # (此函数保留你原本极其完美的日志格式，不作任何改动)
+    # 完美保留原本的日志打印排版格式
     avg_reward = reward_list[-1]
     total_resets = np.sum(counts_cpu)
     if total_resets > 0:

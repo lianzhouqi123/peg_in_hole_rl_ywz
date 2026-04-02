@@ -87,7 +87,7 @@ config = {
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
-    'rl_dt': 0.06,
+    'rl_dt': 0.05,
 
     'if_vise_open_rdm': False,
     "vise_open_dis": 0.0055,
