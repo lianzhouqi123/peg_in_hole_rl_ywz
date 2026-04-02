@@ -444,6 +444,9 @@ class Env(PiBotEnv):
         g_pose = self.grasp_pose
         i_pose = self.insert_pose
 
+        # ==========================================
+        # 1. 基础全局误差与姿态误差 (World Frame)
+        # ==========================================
         pos_err_vec = g_pose[0:3] - i_pose[0:3]
         pos_err = float(np.linalg.norm(pos_err_vec))
         curr_dist_xy = float(np.linalg.norm(pos_err_vec[:2]))
@@ -454,15 +457,22 @@ class Env(PiBotEnv):
         cos_half_theta = np.abs(np.dot(q_g, q_i))
         ori_err = float(2.0 * np.arccos(np.clip(cos_half_theta, -1.0, 1.0)))
 
+        # ==========================================
+        # 2. 将误差向量转换到虎钳的局部坐标系 (Local Frame)
+        # ==========================================
         R_i = quat2mat(q_i)
         delta_p_local = (R_i.T @ pos_err_vec.reshape(3, 1)).reshape(-1)
         err_x = float(np.abs(delta_p_local[0]))
         err_y = float(np.abs(delta_p_local[1]))
         err_z = float(np.abs(delta_p_local[2]))
 
+        # ==========================================
+        # 3. 接触力惩罚
+        # ==========================================
         force_norm = float(np.abs(self.vise_touch))
         force_eef_norm = float(np.linalg.norm(self.xwrench_clean))
 
+        # 只对 XY 平面距离给位置引力，让策略先学会平面找孔，再由深度奖励处理 Z 轴插入。
         r_xy_progress = 80.0 * (prev_dist_xy - curr_dist_xy)
 
         dynamic_force_threshold = 15.0 + 30.0 * np.clip(1.0 - (curr_dist_xy / 0.05), 0.0, 1.0)
@@ -477,6 +487,9 @@ class Env(PiBotEnv):
         penalty_scale = 1.0 - 0.9 * is_searching_blindly
         r_force_penalty = penalty_scale * raw_force_penalty
 
+        # ==========================================
+        # 4. 成功判定与专属深度奖励
+        # ==========================================
         is_deep_enough = err_z < 0.002
         is_y_aligned = err_y < 0.003
         is_x_in_slot = err_x < 0.003
@@ -485,14 +498,22 @@ class Env(PiBotEnv):
         is_success = bool(is_deep_enough and is_y_aligned and is_x_in_slot and is_ori_correct)
         r_success = 300.0 if is_success else 0.0
 
-        is_far_z = err_z > 0.08
-        r_z_approach = 50.0 * (self.prev_err_z - err_z) * float(is_far_z)
-
-        is_in_chamfer = (err_x < 0.005) and (err_y < 0.05)
-        is_close_z = err_z < 0.08
-        r_depth_insert = 500.0 * (self.prev_err_z - err_z) * float(is_in_chamfer and is_close_z)
+        # 分阶段的 Z 轴奖励：
+        is_in_chamfer = (err_x < 0.015) and (err_y < 0.015)
+        r_z_approach = 40.0 * (self.prev_err_z - err_z) * float(not is_in_chamfer)
+        r_depth_insert = 200.0 * (self.prev_err_z - err_z) * float(is_in_chamfer)
         r_depth_progress = r_z_approach + r_depth_insert
 
+        # ==========================================
+        # 5. 反卡死惩罚
+        # ==========================================
+        current_vel_norm = float(np.linalg.norm(self.eef_dn_controller.x_c_dot[0:3]))
+        is_stuck = (err_z > 0.04) and (current_vel_norm < 0.005)
+        r_stuck_penalty = -0.0 if is_stuck else 0.0
+
+        # ==========================================
+        # 6. 状态更新与奖励合并
+        # ==========================================
         self.prev_err_z = err_z
         self.prev_pos_err_vec = pos_err_vec.astype(np.float32, copy=True)
         self.prev_pos_err = pos_err
@@ -505,6 +526,7 @@ class Env(PiBotEnv):
             + r_success
             + self.r_step
             + r_depth_progress
+            + r_stuck_penalty
         )
         reward = float(np.clip(reward, -100.0, 400.0))
 

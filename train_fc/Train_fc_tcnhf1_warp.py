@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "111"
+save_file = RESULT_ROOT / "warp_train_fc" / "112"
 load_file_train = None
 load_name = None
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
@@ -87,7 +87,7 @@ config = {
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
-    'rl_dt': 0.06,
+    'rl_dt': 0.05,
 
     'if_vise_open_rdm': False,
     "vise_open_dis": 0.0055,
