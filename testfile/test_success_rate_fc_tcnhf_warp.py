@@ -38,7 +38,7 @@ from developsuit.envs.pibot_fc.env_warp_fc_tcnhf1 import Env
 TOTAL_TEST_EPISODES = 2000  # 测试总轮数
 NUM_ENVS = 2000             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_fc" / "104"  # 记得改环境编号
+load_file_test = RESULT_ROOT / "warp_train_fc" / "112"  # 记得改环境编号
 # load_name = None
 load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
@@ -79,7 +79,7 @@ config = {
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
-    'rl_dt': 0.06,
+    'rl_dt': 0.05,
 
     'if_vise_open_rdm': False,
     "vise_open_dis": 0.0055,
@@ -88,9 +88,9 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.01,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.001,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.05,
+    'obs_ori_noise_range': 0.01,
     'camera_jitter_ori': 0.001,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),

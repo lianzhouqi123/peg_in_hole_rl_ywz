@@ -56,12 +56,12 @@ deterministic_test = True
 done_stop = False
 # done_stop = True
 done_sleep = True
-show_first_episode_wrench_plot = True
+# show_first_episode_wrench_plot = True
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # ================= 1. 统一超参数配置 =================
-test_episodes = 1
+test_episodes = 20
 config = {
     'num_envs': 2048,
 
