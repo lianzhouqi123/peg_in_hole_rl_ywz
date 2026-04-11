@@ -103,6 +103,9 @@
                                     </body>
                                     <!--        接触面比底面高0.2007-->
                                     <site name="insert_site" pos="0. 0.008 0.2357" quat="0 0 0.707107 -0.707107" size="0.01" rgba="1 0 0 1"/>
+                                    <body name="insert_world_site" pos="0. 0.008 0.2357" quat="1 0 0 0">
+                                          <site name="insert_world_site" type="sphere" size="0.001" rgba="1 0 0 0"/>
+                                    </body>
 
                               </body>
                         </body>
@@ -182,7 +185,10 @@
                                                   rgba="1 1 1 1" mesh="link6"/>
                                             <geom name="Link6_left_cnt" type="mesh" rgba="1 1 1 1" mesh="link6"/>
                                             <site name="eef_left_wrench" pos="0 0 0"/>
-                                            <site name="end_effector_left" pos='0.01 0 0.25' size='0.01 0.02 0.03' rgba="1 0 0 1" type="box"/>
+                                            <site name="end_effector_left" pos='0.0 0 0.2' size='0.001' rgba="1 0 0 1" type="sphere"/>
+                                            <body name="eef_real_left_site" pos='0 0 0.2' quat="0.7071068 0 0 0.7071068">
+                                                <site name="eef_real_left" size='0.001' rgba="1 0 0 0" type="sphere"/>
+                                            </body>
                                             <!--                      夹爪-->
                                             <body name="base_gripper_left">
                                                 <geom type="mesh" contype="0" conaffinity="0" group="1" density="0"

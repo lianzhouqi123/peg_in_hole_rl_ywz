@@ -70,10 +70,105 @@ def parse_info(info, num_envs):
         
     return time_limit, is_success, ik_fail, drop_fail, pos_err
 
+def ensure_env_batch(value, dtype, num_envs):
+    """把标量/单环境返回统一规整成长度为 num_envs 的 1D Tensor。"""
+    tensor = torch.as_tensor(value, dtype=dtype, device=device)
+    if tensor.ndim == 0:
+        tensor = tensor.unsqueeze(0)
+    return tensor.reshape(num_envs)
+
+def evaluate_policy_on_warp(sac, eval_env, config):
+    """使用 Warp 并行环境评估当前残差策略的真实成功率。"""
+    total_eval_episodes = int(config.get('warp_eval_episodes', 512))
+    deterministic = config.get('warp_eval_deterministic', True)
+    if_change_k = config.get('warp_eval_if_change_k', True)
+    if_reset_data = config.get('if_reset_data', bool(config.get('env_load_path')))
+    if_vise_open_rdm = config.get('if_vise_open_rdm', False)
+    if_vise_base_rdm = config.get('if_vise_base_rdm', False)
+
+    eval_num_envs = getattr(eval_env, 'num_envs', 1)
+    history_len = getattr(eval_env, 'history_len', config['history_len'])
+    single_obs_dim = getattr(eval_env, 'single_obs_dim', config.get('full_single_obs_dim', 18))
+    total_batches = int(np.ceil(total_eval_episodes / eval_num_envs))
+
+    total_successes = 0
+    total_fail_reasons = {
+        'ik_fail': 0,
+        'drop_fail': 0,
+        'runaway_fail': 0,
+        'timeout_fail': 0,
+    }
+    completed_episodes = 0
+
+    sac.prep_rollout()
+
+    with torch.inference_mode():
+        for _ in range(total_batches):
+            batch_target = min(eval_num_envs, total_eval_episodes - completed_episodes)
+            eval_mask = torch.zeros(eval_num_envs, dtype=torch.bool, device=device)
+            eval_mask[:batch_target] = True
+            retired_mask = torch.zeros(eval_num_envs, dtype=torch.bool, device=device)
+            batch_successes = 0
+
+            eval_env.reset(
+                if_reset_data=if_reset_data,
+                if_vise_open_rdm=if_vise_open_rdm,
+                if_vise_base_rdm=if_vise_base_rdm,
+            )
+            flat_obs = eval_env.get_observation()
+            obs = flat_obs.view(eval_num_envs, history_len, single_obs_dim)
+
+            while not torch.all(retired_mask[eval_mask]):
+                actions = sac.get_actions(obs, deterministic=deterministic)
+                flat_next_obs, _, done, info = eval_env.step(actions, if_change_k=if_change_k)
+                next_obs = flat_next_obs.view(eval_num_envs, history_len, single_obs_dim)
+
+                done_mask = done.bool()
+                new_done_mask = done_mask & eval_mask & (~retired_mask)
+
+                if new_done_mask.any():
+                    newly_finished = int(new_done_mask.sum().item())
+                    newly_success = int(info['is_success'][new_done_mask].sum().item())
+                    batch_successes += newly_success
+
+                    ik_fail_count = int(info['ik_fail'][new_done_mask].sum().item())
+                    drop_fail_count = int(info['drop_fail'][new_done_mask].sum().item())
+                    runaway_fail_count = int(
+                        info.get(
+                            'runaway_fail',
+                            torch.zeros_like(done_mask, dtype=torch.bool, device=device),
+                        )[new_done_mask].sum().item()
+                    )
+                    timeout_fail_count = newly_finished - newly_success - ik_fail_count - drop_fail_count - runaway_fail_count
+
+                    total_fail_reasons['ik_fail'] += ik_fail_count
+                    total_fail_reasons['drop_fail'] += drop_fail_count
+                    total_fail_reasons['runaway_fail'] += runaway_fail_count
+                    total_fail_reasons['timeout_fail'] += timeout_fail_count
+
+                    retired_mask |= new_done_mask
+
+                    eval_env.reset(
+                        if_reset_data=if_reset_data,
+                        if_vise_open_rdm=if_vise_open_rdm,
+                        if_vise_base_rdm=if_vise_base_rdm,
+                        env_mask=new_done_mask,
+                    )
+                    flat_next_obs = eval_env.get_observation()
+                    next_obs = flat_next_obs.view(eval_num_envs, history_len, single_obs_dim)
+
+                obs = next_obs
+
+            completed_episodes += batch_target
+            total_successes += batch_successes
+
+    success_rate = total_successes / max(total_eval_episodes, 1)
+    return success_rate, total_successes, total_fail_reasons
+
 # ==========================================
 # 🌟 全新 dm_control 残差 SAC Runner
 # ==========================================
-def run_sac_residual_training(env, sac, buffer, config):
+def run_sac_residual_training(env, sac, buffer, config, warp_eval_env=None):
     """
     注意: 不再需要传入 base_model，因为它已经内嵌在 sac.actor 中并被冻结！
     """
@@ -110,8 +205,12 @@ def run_sac_residual_training(env, sac, buffer, config):
     reward_scal = BatchedRewardScaling(num_envs=num_envs, gamma=gamma)
 
     reward_list = []
-    best_avg_success_rate = 0.0
-    success_rate_history = []
+    best_warp_success_rate = -1.0
+    warp_eval_enabled = config.get('warp_eval_enabled', True)
+    warp_eval_freq = max(1, int(config.get('warp_eval_freq', 10)))
+    warp_eval_start_episode = max(1, int(config.get('warp_eval_start_episode', 1)))
+    warp_eval_min_success_rate = float(config.get('warp_eval_min_success_rate', 0.0))
+    warp_eval_episodes = int(config.get('warp_eval_episodes', 512))
 
     # 1. 初始化 dm_control 环境 (获取 Numpy array)
     reset_env()
@@ -161,8 +260,8 @@ def run_sac_residual_training(env, sac, buffer, config):
                 next_obs_tensor = next_obs_tensor.unsqueeze(0)
             next_obs_seq = next_obs_tensor.reshape(num_envs, history_len, full_single_obs_dim)
 
-            reward_tensor = torch.as_tensor(reward, dtype=torch.float32, device=device)
-            done_tensor = torch.as_tensor(done, dtype=torch.bool, device=device)
+            reward_tensor = ensure_env_batch(reward, torch.float32, num_envs)
+            done_tensor = ensure_env_batch(done, torch.bool, num_envs)
             
             time_limit, is_success, ik_fail, drop_fail, pos_err = parse_info(info, num_envs)
             scaled_reward = reward_scal(reward_tensor)
@@ -232,25 +331,48 @@ def run_sac_residual_training(env, sac, buffer, config):
         log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
                               reward_list, counts_cpu, avg_pos_err)
 
-        total_resets = np.sum(counts_cpu)
-        if total_resets > 0:
-            current_success_rate = counts_cpu[0] / total_resets
-            success_rate_history.append(current_success_rate)
-            recent_20_rates = success_rate_history[-20:]
-            
-            if len(recent_20_rates) == 20:
-                avg_success_rate = np.mean(recent_20_rates)
-                if (episode > max_episodes / 3) and (avg_success_rate >= best_avg_success_rate) and (avg_success_rate > 0.6):
-                    best_avg_success_rate = avg_success_rate
-                    sac.save_net(save_dir, name="_best")
-                    print(f"🌟 [模型保存] 发现新高残差胜率: {avg_success_rate*100:.1f}% (近20局)，已保存至 best_actor.pth")
+        should_run_warp_eval = (
+            warp_eval_enabled
+            and warp_eval_env is not None
+            and episode >= warp_eval_start_episode
+            and ((episode % warp_eval_freq == 0) or (episode == max_episodes))
+        )
+        if should_run_warp_eval:
+            eval_start = time.time()
+            warp_success_rate, warp_successes, warp_fail_reasons = evaluate_policy_on_warp(
+                sac=sac,
+                eval_env=warp_eval_env,
+                config=config,
+            )
+            eval_cost = time.time() - eval_start
+
+            print(
+                f"🧪 [Warp评估] Epi {episode}/{max_episodes} | "
+                f"SR: {warp_success_rate*100:.2f}% ({warp_successes}/{warp_eval_episodes}) | "
+                f"IK {warp_fail_reasons['ik_fail']} | "
+                f"掉落 {warp_fail_reasons['drop_fail']} | "
+                f"逃逸 {warp_fail_reasons['runaway_fail']} | "
+                f"超时 {warp_fail_reasons['timeout_fail']} | "
+                f"Time: {eval_cost:.2f}s"
+            )
+
+            if warp_success_rate >= max(best_warp_success_rate, warp_eval_min_success_rate):
+                best_warp_success_rate = warp_success_rate
+                sac.save_net(save_dir, name="_best")
+                print(f"🌟 [模型保存] Warp 评估成功率刷新为 {warp_success_rate*100:.2f}%，已保存至 actor_best.pth")
+        elif warp_eval_enabled and warp_eval_env is None and episode == warp_eval_start_episode:
+            print("⚠️ 已启用 warp_eval_enabled，但未传入 warp_eval_env，已跳过 Warp 成功率评估。")
 
         if episode % save_freq == 0:
             sac.save_net(save_dir, name=f"_{episode}")
             with open(os.path.join(save_dir, 'reward.csv'), 'w', newline='') as f:
                 csv.writer(f).writerow(reward_list)
 
-    return reward_list, "训练完成"
+    train_info = "训练完成"
+    if warp_eval_enabled and best_warp_success_rate >= 0.0:
+        train_info += f"\nWarp best success rate: {best_warp_success_rate*100:.2f}%"
+
+    return reward_list, train_info
 
 def log_training_progress(episode, max_episodes, t_cost, train_start_time,
                           reward_list, counts_cpu, avg_pos_err):

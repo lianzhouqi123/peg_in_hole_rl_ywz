@@ -82,7 +82,7 @@ def run_ppo_training(env, ppo, buffer, config):
         t0 = time.time()
 
         current_episode_reward = torch.zeros(num_envs, dtype=torch.float32, device=device)
-        reset_counts = torch.zeros(4, dtype=torch.long, device=device)
+        reset_counts = torch.zeros(6, dtype=torch.long, device=device)
 
         epoch_done_reward_sum = torch.tensor(0.0, device=device)
         epoch_done_pos_err_sum = torch.tensor(0.0, device=device)
@@ -122,11 +122,31 @@ def run_ppo_training(env, ppo, buffer, config):
             current_episode_reward += reward
             timeout_mask = time_limit_mask
 
-            # GPU 端统计
-            reset_counts[0] += info['is_success'].sum()
-            reset_counts[1] += info['ik_fail'].sum()
-            reset_counts[2] += info['drop_fail'].sum()
-            reset_counts[3] += timeout_mask.sum()
+            # GPU 端统计：将 done 环境互斥归类，避免重复计数并补上 runaway_fail。
+            success_done = done & info['is_success']
+            unresolved_done = done & (~success_done)
+
+            ik_done = unresolved_done & info['ik_fail']
+            unresolved_done = unresolved_done & (~ik_done)
+
+            drop_done = unresolved_done & info['drop_fail']
+            unresolved_done = unresolved_done & (~drop_done)
+
+            runaway_fail = info.get('runaway_fail', torch.zeros_like(done, dtype=torch.bool))
+            runaway_done = unresolved_done & runaway_fail
+            unresolved_done = unresolved_done & (~runaway_done)
+
+            timeout_done = unresolved_done & timeout_mask
+            unresolved_done = unresolved_done & (~timeout_done)
+
+            other_done = unresolved_done
+
+            reset_counts[0] += success_done.sum()
+            reset_counts[1] += ik_done.sum()
+            reset_counts[2] += drop_done.sum()
+            reset_counts[3] += runaway_done.sum()
+            reset_counts[4] += timeout_done.sum()
+            reset_counts[5] += other_done.sum()
 
             epoch_done_reward_sum += torch.where(done, current_episode_reward, 0.0).sum()
             if 'pos_err' in info:
@@ -157,11 +177,11 @@ def run_ppo_training(env, ppo, buffer, config):
             ])
         ]).cpu()
 
-        counts_cpu = episode_stats_cpu[:4].to(torch.long).numpy()
-        count_val = int(episode_stats_cpu[4].item())
+        counts_cpu = episode_stats_cpu[:6].to(torch.long).numpy()
+        count_val = int(episode_stats_cpu[6].item())
         if count_val > 0:
-            avg_reward = (episode_stats_cpu[5] / count_val).item()
-            avg_pos_err = (episode_stats_cpu[6] / count_val).item()
+            avg_reward = (episode_stats_cpu[7] / count_val).item()
+            avg_pos_err = (episode_stats_cpu[8] / count_val).item()
             reward_list.append(avg_reward)
         else:
             reward_list.append(reward_list[-1] if len(reward_list) > 0 else 0.0)
@@ -178,7 +198,7 @@ def run_ppo_training(env, ppo, buffer, config):
         log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
                               reward_list, counts_cpu, avg_pos_err)
 
-        total_resets = np.sum(counts_cpu)
+        total_resets = count_val
         if total_resets > 0:
             current_success_rate = counts_cpu[0] / total_resets
             success_rate_history.append(current_success_rate)
@@ -210,8 +230,13 @@ def log_training_progress(episode, max_episodes, t_cost, train_start_time,
         p_succ = counts_cpu[0] / total_resets * 100
         p_ik = counts_cpu[1] / total_resets * 100
         p_drop = counts_cpu[2] / total_resets * 100
-        p_time = counts_cpu[3] / total_resets * 100
-        reason_str = f"[成{p_succ:.0f}% IK{p_ik:.0f}% 掉{p_drop:.0f}% 时{p_time:.0f}%]"
+        p_runaway = counts_cpu[3] / total_resets * 100
+        p_time = counts_cpu[4] / total_resets * 100
+        p_other = counts_cpu[5] / total_resets * 100
+        reason_str = (
+            f"[成{p_succ:.0f}% IK{p_ik:.0f}% 掉{p_drop:.0f}% "
+            f"跑{p_runaway:.0f}% 时{p_time:.0f}% 其{p_other:.0f}%]"
+        )
     else:
         reason_str = "[无重置]"
 

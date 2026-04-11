@@ -125,8 +125,8 @@ class Env(PiBotEnv):
         self.scale_vel = torch.tensor([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=torch.float32, device=device)
         self.scale_wrench = torch.tensor([1/50.0, 1/50.0, 1/50.0, 1/2.0, 1/2.0, 1/2.0], dtype=torch.float32, device=device)
 
-        action_min = np.array([-0.05] * 6 + [100.0] * 6, dtype=np.float32)
-        action_max = np.array([0.05] * 6 + [300.0] * 6, dtype=np.float32)
+        action_min = np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32)
+        action_max = np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32)
         self.action_range = (action_min, action_max)
 
         self.penalty_tensor = torch.tensor(-300.0, dtype=torch.float32, device=device)
@@ -202,7 +202,7 @@ class Env(PiBotEnv):
 
         # 提取当前任务工具点坐标 (用于常规重置)
         # 这里使用 grasp_pose 而不是 xpose_left，保证高层导纳目标与任务定义一致。
-        current_pose = self.grasp_pose
+        current_pose = self.xpose_left
         pos = current_pose[:, 0:3]
         quat = current_pose[:, 3:7]
         rotvec = quat2axisangle(quat)

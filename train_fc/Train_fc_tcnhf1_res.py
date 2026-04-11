@@ -35,6 +35,7 @@ torch._dynamo.disable()
 # 导入残差 SAC 训练链路
 # ==========================================
 from developsuit.envs.pibot_fc.env_fc_tcnhf1 import Env
+from developsuit.envs.pibot_fc.env_warp_fc_tcnhf1 import Env as WarpEvalEnv
 from developsuit.DRL_utils.NN.TCN_nn2_res_sac import ResidualSACActor, TwinSACCritic, load_residual_models
 from developsuit.DRL_utils.SAC.Policy import SAC
 from developsuit.DRL_utils.Buffer.buffer_tcn_sac import SACReplayBufferWarp
@@ -46,12 +47,12 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "dm_sac_residual_train" / "101"
+save_file = RESULT_ROOT / "dm_sac_residual_train" / "103"
 load_file_train = None
 # load_file_test = save_file
-load_file_test = RESULT_ROOT / "dm_sac_residual_train" / "101"
+load_file_test = RESULT_ROOT / "dm_sac_residual_train" / "102"
 load_name = None
-# load_name = "_best"
+load_name = "_best"
 ppo_pretrain_file = RESULT_ROOT / "warp_train_fc" / "104" / "actor_best.pth"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
 
@@ -83,25 +84,35 @@ config = {
     "hidden_dim": 256,
 
     # 🌟 残差动作安全锁
-    "res_action_ratio": 0.2,
-    'step_max': 120,
+    "res_action_ratio": 0.05,
+    'step_max': 200,
+    'step_max_warp': 200,
 
     # 🌟 SAC 训练核心参数
     "max_episodes": 150,     # [大幅降低] 残差微调通常 50-150 局就能明显收敛。
     "num_steps": 200,        # 保持不变，视你的单局最大超时时间而定
     "capacity": 50000,       # 保持不变。150局 * 200步 = 3万条数据，这个容量刚好能装下所有真机历史，实现完美 Off-Policy 回放
     "batch_size": 256,       # 保持不变
-    "num_updates": 300,      # [大幅提升] 榨干每局数据的价值！(原为100)
+    "num_updates": 100,      # [大幅提升] 榨干每局数据的价值！(原为100)
     "actor_lr": 3e-4,        
     "critic_lr": 3e-4,
     "alpha_lr": 3e-4,
-    "gamma": 0.96,           # 0.96 非常适合接触丰富的插孔任务 (看重短视的局部力觉反馈)
+    "gamma": 0.98,           # 0.96 非常适合接触丰富的插孔任务 (看重短视的局部力觉反馈)
     "tau": 0.005,
 
-    "save_freq": 50,
+    "save_freq": 5000,
     "save_dir": save_file,
     "env_load_path": env_load_path,
     "if_reset_data": env_load_path is not None,
+
+    # Warp 并行评估: 周期性测试成功率，并按该指标刷新 _best
+    "warp_eval_enabled": True,
+    "warp_eval_freq": 10,
+    "warp_eval_start_episode": 1,
+    "warp_eval_episodes": 512,
+    "warp_eval_num_envs": 512,
+    "warp_eval_deterministic": True,
+    "warp_eval_min_success_rate": 0.0,
 
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
@@ -159,6 +170,7 @@ def main():
     # ================= 2. 实例化对象 =================
     print(f"正在初始化残差 SAC 环境，并行数量: {config.get('num_envs')}...")
     env = Env(show_mode=show_mode, config=config)
+    warp_eval_env = None
 
     config["kin_obs_dim"] = env.kin_obs_dim
     config["force_obs_dim"] = env.force_obs_dim
@@ -230,6 +242,17 @@ def main():
     if config["env_load_path"]:
         env.load_environment_state(config["env_load_path"])
 
+    if run_mode == "train" and config.get("warp_eval_enabled", False):
+        warp_eval_num_envs = max(1, int(config.get("warp_eval_num_envs", config.get("warp_eval_episodes", 512))))
+        warp_eval_config = dict(config)
+        warp_eval_config["num_envs"] = warp_eval_num_envs
+        warp_eval_config["step_max"] = int(config.get("step_max_warp", config.get("step_max", 120)))
+
+        print(f"正在初始化 Warp 评估环境，并行数量: {warp_eval_num_envs}...")
+        warp_eval_env = WarpEvalEnv(num_envs=warp_eval_num_envs, show_mode="no_show", config=warp_eval_config)
+        if warp_eval_config.get("env_load_path"):
+            warp_eval_env.load_environment_state(warp_eval_config["env_load_path"])
+
     # ================= 3. 执行模式 =================
     if run_mode == "train":
         print(f"========== 开始残差 SAC 训练模式 (设备: {device}) ==========")
@@ -239,6 +262,7 @@ def main():
             sac=policy,
             buffer=buffer,
             config=config,
+            warp_eval_env=warp_eval_env,
         )
 
         policy.save_net(save_file)
@@ -261,6 +285,7 @@ def main():
         file_info = {
             "demo_file_path": __file__,
             "train_env_file_path": inspect.getfile(Env),
+            "warp_eval_env_file_path": inspect.getfile(WarpEvalEnv),
             "network_file_path": inspect.getfile(ResidualSACActor),
             "policy_file_path": inspect.getfile(SAC),
             "Buffer_file_path": inspect.getfile(SACReplayBufferWarp),

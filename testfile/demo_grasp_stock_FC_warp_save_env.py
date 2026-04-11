@@ -30,7 +30,7 @@ IK_D6_TCP_M = 0.161 + 0.2
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
 total_envs = 100000
 batch_size = 10000
 
@@ -42,6 +42,10 @@ config = {
     "step_per_ik": 10,
     "step_move_max": 0.0003,
     "joint_step_max": np.deg2rad(0.05),
+    "vise_open_dis": 0.0055,
+
+    'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.1, 0.1, 0.1]),
+    'wrench_drift_range': np.array([0.5, 0.5, 0.5, 0.1, 0.1, 0.1]),
 }
 
 
@@ -596,11 +600,13 @@ def generate_state_pool(timestep_control=0.01):
 
         print("6. 计算并提取最后时刻的力矩偏置 (wrench_bias)...")
         wrench_bias = torch.zeros((batch_size, 6), dtype=torch.float32, device=device)
-        for _ in range(20):
-            # 保持当前控制指令，仅步进物理引擎
+        for _ in range(50):
+            # 每步重新下发当前保持控制，减少末端在偏置标定阶段继续漂移。
+            my_env.touch_ctrl(joints=target_q, de=0.06, fd=45)
             my_env.physics_step()
-            wrench_bias += my_env.xwrench_eef_left_raw
-        wrench_bias /= 20.0
+            # 与训练时 xwrench_clean 的定义对齐，这里标定滤波后的世界系力觉偏置。
+            wrench_bias += my_env.xwrench_eef_left
+        wrench_bias /= 50.0
 
         # ==========================================
         # 4. 提取底层状态并保存到 CPU 内存字典中
@@ -620,6 +626,7 @@ def generate_state_pool(timestep_control=0.01):
             "arm_integral": my_env.controller.integral.cpu().clone(),
             "wrench_eef_left": my_env.wrench_eef_left.cpu().clone(),
             "xwrench_eef_left": my_env.xwrench_eef_left.cpu().clone(),
+            "wrench_drift": my_env.wrench_drift.cpu().clone(),
             "zk_omega": my_env.zk_controller.omega.cpu().clone(),
             "zk_T_touch_old": my_env.zk_controller.T_touch_old.cpu().clone(),
             "zk_flag_touch_current": my_env.zk_controller.flag_touch_current.cpu().clone(),

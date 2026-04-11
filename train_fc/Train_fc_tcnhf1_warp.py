@@ -28,7 +28,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_fc.env_warp_fc_tcnhf1 import Env
+from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2 import Env
 from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer_tcn import PPOBufferWarp
@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "112"
+save_file = RESULT_ROOT / "warp_train_fc" / "121"
 load_file_train = None
 load_name = None
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_1e5.pt"
@@ -64,11 +64,11 @@ config = {
     'action_max': None,
     'hidden_dim': 256,
 
-    'num_steps': 128, 
-    'step_max': 120,
+    'num_steps': 256, 
+    'step_max': 250,
 
     'ppo_epoch': 5, 
-    'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
+    'mini_batch_size': 32768 * 2,  # 8 个 batch，共更新 24 次
 
     # 学习率保持平稳
     'actor_lr': 3e-5,
@@ -87,7 +87,7 @@ config = {
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
-    'rl_dt': 0.05,
+    'rl_dt': 0.01,
 
     'if_vise_open_rdm': False,
     "vise_open_dis": 0.0055,
@@ -96,13 +96,13 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.005,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.03,
+    'obs_ori_noise_range': 0.02,
     'camera_jitter_ori': 0.001,
 
-    'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.02, 0.02, 0.02]),
-    'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.05, 0.05, 0.05]),
+    'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.2, 0.2, 0.2]),
+    'wrench_drift_range': np.array([1.0, 1.0, 1.0, 0.5, 0.5, 0.5]),
     'max_delay_steps': 1,
 }
 

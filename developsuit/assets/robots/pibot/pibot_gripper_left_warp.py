@@ -93,6 +93,14 @@ class PiBot_left_warp:
         self.insert_site_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, insert_site_names)
         self.insert_site_ids = torch.tensor(self.insert_site_ids, dtype=torch.long, device=device)
 
+        eef_real_site_names = ["eef_real_left"]
+        self.eef_real_site_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, eef_real_site_names)
+        self.eef_real_site_ids = torch.tensor(self.eef_real_site_ids, dtype=torch.long, device=device)
+
+        insert_world_site_names = ["insert_world_site"]
+        self.insert_world_site_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, insert_world_site_names)
+        self.insert_world_site_ids = torch.tensor(self.insert_world_site_ids, dtype=torch.long, device=device)
+
         self.gripper_left_site_names = ["gripper_left_1_site", "gripper_left_2_site"]
         self.gripper_left_site_ids = self._find_element_ids(mujoco.mjtObj.mjOBJ_SITE, self.gripper_left_site_names)
         self.gripper_left_site_ids = torch.tensor(self.gripper_left_site_ids, dtype=torch.long, device=device)

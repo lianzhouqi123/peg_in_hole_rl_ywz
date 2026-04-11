@@ -30,9 +30,10 @@ class SAC:
         self.critic_optimizer = torch.optim.Adam(self.critic.parameters(), lr=self.critic_lr, eps=1e-5)
 
         # 3. 自动熵温 (Auto-Tuned Alpha) 设置
-        self.target_entropy = -float(action_dim)
-        self.log_alpha = torch.tensor([-2.0], requires_grad=True, device=self.device)
-        self.alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=self.alpha_lr, eps=1e-5)
+        # self.target_entropy = -float(action_dim)
+        # self.log_alpha = torch.tensor([-2.0], requires_grad=True, device=self.device)
+        # self.alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=self.alpha_lr, eps=1e-5)
+        self.log_alpha = torch.tensor([-6.9], requires_grad=False, device=self.device)
 
         self.max_grad_norm = 10.0
 
@@ -98,7 +99,7 @@ class SAC:
         self.critic_optimizer.step()
 
         # ------------------------------------------
-        # 2. 更新 Actor (只更新残差分支，Base 梯度会被截断)
+        # 2. 更新 Actor (加入残差正则化)
         # ------------------------------------------
         curr_actor_out = self.actor(obs_b, deterministic=False)
         curr_actions = curr_actor_out[0]
@@ -107,21 +108,29 @@ class SAC:
         curr_q1, curr_q2 = self.critic(obs_b, curr_actions)
         curr_q = torch.min(curr_q1, curr_q2)
 
+        # 原本正常的 Actor Loss
         pi_loss = (self.alpha * curr_log_probs.view(-1, 1) - curr_q).mean()
+
+        # ==========================================
+        # 🌟 核心防线：残差动作 L2 正则化 (Action Penalty)
+        # 像一条无形的橡皮筋，死死把残差动作拉向 0。
+        # 只有当非零动作能带来巨大的 Q 值提升时，它才敢输出。
+        # ==========================================
+        if len(curr_actor_out) > 2:
+            curr_res_actions_norm = curr_actor_out[2]
+            
+            # 正则化系数：数值越大，残差网络越“懒”（越倾向于输出 0）
+            # 建议从 0.05 或 0.1 开始尝试
+            l2_reg_coef = 0.1 
+            action_penalty = l2_reg_coef * (curr_res_actions_norm ** 2).mean()
+            
+            # 将惩罚加到总 Loss 中
+            pi_loss += action_penalty
 
         self.actor_optimizer.zero_grad()
         pi_loss.backward()
         nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
         self.actor_optimizer.step()
-
-        # ------------------------------------------
-        # 3. 更新 Alpha (温度系数)
-        # ------------------------------------------
-        alpha_loss = -(self.log_alpha * (curr_log_probs.view(-1, 1) + self.target_entropy).detach()).mean()
-
-        self.alpha_optimizer.zero_grad()
-        alpha_loss.backward()
-        self.alpha_optimizer.step()
 
         # ------------------------------------------
         # 4. 软更新 Target Critic (Polyak Averaging)

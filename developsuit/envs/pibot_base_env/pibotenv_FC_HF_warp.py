@@ -216,8 +216,10 @@ class PiBotEnv:
         self._eef_vel_adrs = [int(adr) for adr in self.arm.eef_vel_sensor_adrs]
         self._eef_site_id = int(self.arm.eef_site_ids[0])
         self._grasp_site_id = int(self.arm.grasp_site_ids[0])
+        self._eef_real_site_id = int(self.arm.eef_real_site_ids[0])
         self._base_site_id = int(self.arm.base_site_ids[0])
         self._insert_site_id = int(self.arm.insert_site_ids[0])
+        self._insert_world_site_id = int(self.arm.insert_world_site_ids[0])
         self._wrench_site_id = int(self.arm.wrench_site_left_ids[0])
         self._left_gripper_site_id = int(self.arm.gripper_left_site_ids[0])
         self._left_gripper_dof_active = int(self.mj_model.jnt_dofadr[
@@ -257,10 +259,12 @@ class PiBotEnv:
         self.xvel_left_cache = torch.zeros((self.num_envs, 6), dtype=torch.float32, device=device)
         self.xmat_left_cache = torch.zeros((self.num_envs, 3, 3), dtype=torch.float32, device=device)
         self.xpose_left_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
+        self.eef_real_pose_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
         self.base_xpos_left_cache = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)
         self.base_xmat_left_cache = torch.zeros((self.num_envs, 3, 3), dtype=torch.float32, device=device)
         self.grasp_pose_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
         self.insert_pose_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
+        self.insert_world_pose_cache = torch.zeros((self.num_envs, 7), dtype=torch.float32, device=device)
 
         # 将你的 IK 函数编译为极致优化的 CUDA Graph 和融合 Kernel
         self.ikine_analytical_left_torch = torch.compile(self.ikine_analytical_left_torch)
@@ -269,6 +273,10 @@ class PiBotEnv:
         eef_pos = self.site_xpos_view[:, self._eef_site_id, :]
         eef_mat = self.site_xmat_view[:, self._eef_site_id, :, :]
         eef_quat = mat2quat(eef_mat)
+
+        eef_real_pos = self.site_xpos_view[:, self._eef_real_site_id, :]
+        eef_real_mat = self.site_xmat_view[:, self._eef_real_site_id, :, :]
+        eef_real_quat = mat2quat(eef_real_mat)
 
         grasp_pos = self.site_xpos_view[:, self._grasp_site_id, :]
         grasp_mat = self.site_xmat_view[:, self._grasp_site_id, :, :]
@@ -281,10 +289,16 @@ class PiBotEnv:
         insert_mat = self.site_xmat_view[:, self._insert_site_id, :, :]
         insert_quat = mat2quat(insert_mat)
 
+        insert_world_pos = self.site_xpos_view[:, self._insert_world_site_id, :]
+        insert_world_mat = self.site_xmat_view[:, self._insert_world_site_id, :, :]
+        insert_world_quat = mat2quat(insert_world_mat)
+
         self.xpos_left_cache.copy_(eef_pos)
         self.xmat_left_cache.copy_(eef_mat)
         self.xpose_left_cache[:, 0:3].copy_(eef_pos)
         self.xpose_left_cache[:, 3:7].copy_(eef_quat)
+        self.eef_real_pose_cache[:, 0:3].copy_(eef_real_pos)
+        self.eef_real_pose_cache[:, 3:7].copy_(eef_real_quat)
 
         self.base_xpos_left_cache.copy_(base_pos)
         self.base_xmat_left_cache.copy_(base_mat)
@@ -294,6 +308,8 @@ class PiBotEnv:
 
         self.insert_pose_cache[:, 0:3].copy_(insert_pos)
         self.insert_pose_cache[:, 3:7].copy_(insert_quat)
+        self.insert_world_pose_cache[:, 0:3].copy_(insert_world_pos)
+        self.insert_world_pose_cache[:, 3:7].copy_(insert_world_quat)
 
         # ==========================================
         # 🌟 新增：Sensor 速度的批量坐标系转换 (局部 -> 世界)
@@ -426,6 +442,8 @@ class PiBotEnv:
                 self.controller.integral[:] = torch.where(mask_2d, self.state_pool['arm_integral'][sampled_idx], self.controller.integral)
                 self.wrench_eef_left[:] = torch.where(mask_2d, self.state_pool['wrench_eef_left'][sampled_idx], self.wrench_eef_left)
                 self.xwrench_eef_left[:] = torch.where(mask_2d, self.state_pool['xwrench_eef_left'][sampled_idx], self.xwrench_eef_left)
+                if 'wrench_drift' in self.state_pool:
+                    self.wrench_drift = torch.where(mask_2d, self.state_pool['wrench_drift'][sampled_idx], self.wrench_drift)
 
                 self.zk_controller.omega = torch.where(env_mask, self.state_pool['zk_omega'][sampled_idx], self.zk_controller.omega)
                 self.zk_controller.T_touch_old = torch.where(env_mask, self.state_pool['zk_T_touch_old'][sampled_idx], self.zk_controller.T_touch_old)
@@ -474,6 +492,9 @@ class PiBotEnv:
                     self.wrench_eef_left[:] = torch.where(mask_2d, w_tgt, self.wrench_eef_left)
                     xw_tgt = torch.tensor(self.reset_data['xwrench_eef_left'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
                     self.xwrench_eef_left[:] = torch.where(mask_2d, xw_tgt, self.xwrench_eef_left)
+                if 'wrench_drift' in self.reset_data:
+                    drift_tgt = torch.tensor(self.reset_data['wrench_drift'], dtype=torch.float32, device=device).expand(self.num_envs, -1)
+                    self.wrench_drift = torch.where(mask_2d, drift_tgt, self.wrench_drift)
             else:
                 raise ValueError("未加载任何数据！请确保调用过 load_environment_state")
 
@@ -687,6 +708,10 @@ class PiBotEnv:
         return self.xpose_left_cache
 
     @property
+    def eef_real_pose(self):
+        return self.eef_real_pose_cache
+
+    @property
     def base_xpos_left(self):
         return self.base_xpos_left_cache
 
@@ -874,3 +899,7 @@ class PiBotEnv:
     @property
     def insert_pose(self):
         return self.insert_pose_cache
+
+    @property
+    def insert_world_pose(self):
+        return self.insert_world_pose_cache
