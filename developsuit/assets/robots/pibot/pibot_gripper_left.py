@@ -42,6 +42,10 @@ class PiBot_left:
         self.grasp_site = [self.mjcf_root.find("site", name) for name in grasp_site_name]
         insert_site_name = ["insert_site"]
         self.insert_site = [self.mjcf_root.find("site", name) for name in insert_site_name]
+        insert_world_site_name = ["insert_world_site"]
+        self.insert_world_site = [self.mjcf_root.find("site", name) for name in insert_world_site_name]
+        eef_real_site_name = ["eef_real_left"]
+        self.eef_real_site = [self.mjcf_root.find("site", name) for name in eef_real_site_name]
         left_touch_names = ["gripper_left_1", "gripper_left_2"]
         self.left_touch_sensors = [self.mjcf_root.find("sensor", name) for name in left_touch_names]
         self.gripper_left_site_name = ["gripper_left_1_site", "gripper_left_2_site"]
@@ -54,6 +58,7 @@ class PiBot_left:
         self.vise_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_touch_names]
         vise_surface_touch_names = ["vise_surface_front_touch", "vise_surface_back_touch"]
         self.vise_surface_touch_sensors = [self.mjcf_root.find("sensor", name) for name in vise_surface_touch_names]
+        
 
         # theta d a alpha
         self.DH_m = np.array([[0., 0.2405, 0., 0.],

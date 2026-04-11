@@ -92,6 +92,13 @@ class ResidualSACActor(nn.Module):
         self.res_mean_layer = nn.Linear(res_hidden_dim, action_dim)
         self.res_log_std_layer = nn.Linear(res_hidden_dim, action_dim)
 
+        # 让残差网络在 Episode 1 时的输出绝对是 0，保证初期表现 100% 等同于 Base Model！
+        nn.init.uniform_(self.res_mean_layer.weight, -1e-5, 1e-5)
+        nn.init.uniform_(self.res_mean_layer.bias, -1e-5, 1e-5)
+        # 将 log_std 初始化得很小，防止初期的探索方差过大直接把机械臂甩飞
+        nn.init.constant_(self.res_log_std_layer.weight, 0.0)
+        nn.init.constant_(self.res_log_std_layer.bias, -2.0)
+
         # ==========================================
         # 3. 动作边界注册 (Buffers)
         # ==========================================
@@ -146,8 +153,8 @@ class ResidualSACActor(nn.Module):
         res_real_action = res_action_norm * self.res_action_scale
         total_real_action = base_real_action + res_real_action
 
-        # 返回总动作给物理环境执行，返回 log_prob 供 SAC 优化
-        return total_real_action, log_prob
+        # 👇 只需要修改这一行：加上 res_action_norm
+        return total_real_action, log_prob, res_action_norm
 
 
 class TwinSACCritic(nn.Module):

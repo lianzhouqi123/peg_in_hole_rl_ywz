@@ -284,6 +284,8 @@ class PiBotEnv:
                 self.controller.integral[:] = self.state_pool['arm_integral'][idx].numpy()
                 self.wrench_eef_left[:] = self.state_pool['wrench_eef_left'][idx].numpy()
                 self.xwrench_eef_left[:] = self.state_pool['xwrench_eef_left'][idx].numpy()
+                if 'wrench_drift' in self.state_pool:
+                    self.wrench_drift[:] = self.state_pool['wrench_drift'][idx].numpy()
 
                 # 标量使用 .item() 提取
                 self.zk_controller.omega = self.state_pool['zk_omega'][idx].item()
@@ -323,6 +325,8 @@ class PiBotEnv:
                 if 'wrench_eef_left' in self.reset_data:
                     self.wrench_eef_left[:] = self.reset_data['wrench_eef_left'][:]
                     self.xwrench_eef_left[:] = self.reset_data['xwrench_eef_left'][:]
+                if 'wrench_drift' in self.reset_data:
+                    self.wrench_drift[:] = self.reset_data['wrench_drift'][:]
             else:
                 raise ValueError("未加载任何数据！请确保调用过 load_environment_state(load_path)")
 
@@ -934,6 +938,22 @@ class PiBotEnv:
     def insert_pose(self):
         pos = np.array(self.physics.bind(self.arm.insert_site).xpos).reshape([-1])
         mat = np.array(self.physics.bind(self.arm.insert_site).xmat).reshape([3, 3])
+        quat = mat2quat(mat)
+        pose = np.concatenate([pos, quat])
+        return pose
+
+    @property
+    def insert_world_pose(self):
+        pos = np.array(self.physics.bind(self.arm.insert_world_site).xpos).reshape([-1])
+        mat = np.array(self.physics.bind(self.arm.insert_world_site).xmat).reshape([3, 3])
+        quat = mat2quat(mat)
+        pose = np.concatenate([pos, quat])
+        return pose
+    
+    @property
+    def eef_real_pose(self):
+        pos = np.array(self.physics.bind(self.arm.eef_real_site).xpos).reshape([-1])
+        mat = np.array(self.physics.bind(self.arm.eef_real_site).xmat).reshape([3, 3])
         quat = mat2quat(mat)
         pose = np.concatenate([pos, quat])
         return pose
