@@ -30,7 +30,7 @@ IK_D6_TCP_M = 0.161 + 0.2
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_low_1e5.pt"
 total_envs = 100000
 batch_size = 10000
 

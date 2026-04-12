@@ -126,8 +126,14 @@ class Env(PiBotEnv):
         self.scale_vel = torch.tensor([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=torch.float32, device=device)
         self.scale_wrench = torch.tensor([1/30.0, 1/30.0, 1/30.0, 1/10.0, 1/10.0, 1/10.0], dtype=torch.float32, device=device)
 
-        action_min = np.array([-0.05] * 6 + [50.0] * 6, dtype=np.float32)
-        action_max = np.array([0.05] * 6 + [200.0] * 6, dtype=np.float32)
+        action_min = np.asarray(
+            self.config.get('action_min', [-0.05] * 6 + [50.0] * 6),
+            dtype=np.float32,
+        )
+        action_max = np.asarray(
+            self.config.get('action_max', [0.05] * 6 + [200.0] * 6),
+            dtype=np.float32,
+        )
         self.action_range = (action_min, action_max)
 
         self.penalty_tensor = torch.tensor(-300.0, dtype=torch.float32, device=device)
@@ -577,7 +583,7 @@ class Env(PiBotEnv):
         self.action_history[:, 0] = action 
 
         delayed_action = self.action_history[self.ik_batch_idx, self.delay_steps]
-        dxd_target = delayed_action[:, 0:6]
+        dxd_target = 0.2 * delayed_action[:, 0:6]
         k_target = delayed_action[:, 6:12]
 
         # 2. 计算插值步长 (从上一帧到当前目标的差值切分)

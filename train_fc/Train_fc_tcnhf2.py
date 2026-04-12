@@ -41,7 +41,7 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "123"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "125"
 load_name = None
 # load_name = "_best"
 # load_name = "_120"
@@ -72,7 +72,8 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_max': None,
+    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 1000, 
