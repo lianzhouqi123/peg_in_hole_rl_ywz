@@ -76,7 +76,7 @@ config = {
     'hidden_dim': 256,
 
     'num_steps': 1000, 
-    'step_max': 1000,
+    'step_max': 2000,
 
     'ppo_epoch': 5, 
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
