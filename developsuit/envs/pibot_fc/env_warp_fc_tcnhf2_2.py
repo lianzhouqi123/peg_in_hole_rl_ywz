@@ -139,7 +139,7 @@ class Env(PiBotEnv):
         self.reward_progress_scale = float(np.clip(ref_step_budget / curr_step_budget, 1.0, 8.0))
         self.reward_progress_scale_tensor = torch.tensor(self.reward_progress_scale, dtype=torch.float32, device=device)
 
-        self.r_step_tensor = torch.tensor(-0.05, dtype=torch.float32, device=device)
+        self.r_step_tensor = torch.tensor(-0.01, dtype=torch.float32, device=device)
         self.prev_err_z = torch.zeros(num_envs, dtype=torch.float32, device=device)
 
         # 噪声参数
@@ -877,7 +877,7 @@ class Env(PiBotEnv):
         reward = r_xy_progress + r_ori_progress + r_force_penalty + r_success + self.r_step_tensor + r_depth_progress + r_stuck_penalty
 
         # 加上硬截断，防止单步优势爆炸
-        reward = torch.clamp(reward, min=-100.0, max=400.0)
+        reward = torch.clamp(reward, min=-100.0, max=500.0)
 
         info = {
             'is_success': is_success,
