@@ -45,6 +45,7 @@ class BatchedRewardScaling:
 def run_ppo_training(env, ppo, buffer, config):
     max_episodes = config.get('max_episodes', 2000)
     num_steps = config.get('num_steps', env.step_max)
+    success_rate_window = config.get('success_rate_window', 20)
     gamma = config.get('gamma', 0.99)
     gae_lambda = config.get('gae_lambda', 0.95)
     min_lr = config.get('min_lr', 1e-5)
@@ -76,6 +77,7 @@ def run_ppo_training(env, ppo, buffer, config):
     reward_list = []
     best_avg_success_rate = 0.0
     success_rate_history = []
+    reset_counts_history = []
 
     for episode in range(1, max_episodes + 1):
         ppo.prep_rollout()
@@ -195,21 +197,27 @@ def run_ppo_training(env, ppo, buffer, config):
         buffer.clear()
         ppo.lr_decay(episode, max_episodes, min_lr=min_lr)
 
-        log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
-                              reward_list, counts_cpu, avg_pos_err)
+        reset_counts_history.append(counts_cpu.copy())
+        recent_counts_cpu = np.sum(reset_counts_history[-success_rate_window:], axis=0)
 
-        total_resets = count_val
+        log_training_progress(episode, max_episodes, time.time() - t0, start_time_sec,
+                              reward_list, recent_counts_cpu, avg_pos_err)
+
+        total_resets = np.sum(recent_counts_cpu)
         if total_resets > 0:
-            current_success_rate = counts_cpu[0] / total_resets
+            current_success_rate = recent_counts_cpu[0] / total_resets
             success_rate_history.append(current_success_rate)
-            recent_20_rates = success_rate_history[-20:]
+            recent_rates = success_rate_history[-success_rate_window:]
             
-            if len(recent_20_rates) == 20:
-                avg_success_rate = np.mean(recent_20_rates)
+            if len(recent_rates) == success_rate_window:
+                avg_success_rate = np.mean(recent_rates)
                 if (episode > max_episodes / 3) and (avg_success_rate >= best_avg_success_rate) and (avg_success_rate > 0.6):
                     best_avg_success_rate = avg_success_rate
                     ppo.save_net(save_dir, name="_best")
-                    print(f"🌟 [模型保存] 突破 1/3 预热期！发现新高平均成功率: {avg_success_rate*100:.1f}% (近20局)，已保存至 best_actor.pth")
+                    print(
+                        f"🌟 [模型保存] 突破 1/3 预热期！发现新高平均成功率: "
+                        f"{avg_success_rate*100:.1f}% (近{success_rate_window}局)，已保存至 best_actor.pth"
+                    )
 
         if episode % save_freq == 0:
             ppo.save_net(save_dir, name=f"_{episode}")

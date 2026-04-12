@@ -159,6 +159,47 @@ class Env(PiBotEnv):
         self.max_delay_steps = config.get('max_delay_steps', 0)
         self.action_history = torch.zeros((self.num_envs, self.max_delay_steps + 1, self.action_dim), device=device)
         self.delay_steps = torch.zeros(self.num_envs, dtype=torch.long, device=device)
+        self.joint_cmd_dim = 6
+        self.joint_target_rand_enabled = bool(self.config.get('joint_target_rand_enabled', False))
+        self.joint_target_delay_steps_range = self._parse_joint_randomization_range(
+            'joint_target_delay_steps_range', [0, 0], dtype=torch.long
+        )
+        self.joint_target_tau_range = self._parse_joint_randomization_range(
+            'joint_target_tau_range', [0.0, 0.0]
+        )
+        self.joint_target_scale_range = self._parse_joint_randomization_range(
+            'joint_target_scale_range', [1.0, 1.0]
+        )
+        self.joint_target_bias_range = self._parse_joint_randomization_range(
+            'joint_target_bias_range', [0.0, 0.0]
+        )
+        self.joint_target_vel_limit_range = self._parse_joint_randomization_range(
+            'joint_target_vel_limit_range', [1.0e6, 1.0e6]
+        )
+        self.joint_target_deadband_range = self._parse_joint_randomization_range(
+            'joint_target_deadband_range', [0.0, 0.0]
+        )
+        self.joint_target_noise_std = self._parse_joint_randomization_vector(
+            'joint_target_noise_std', 0.0
+        )
+        self.has_joint_target_noise = bool(torch.any(self.joint_target_noise_std > 0).item())
+        self.max_joint_target_delay_steps = int(torch.max(self.joint_target_delay_steps_range[:, 1]).item())
+        self.joint_target_history = torch.zeros(
+            (self.num_envs, self.max_joint_target_delay_steps + 1, self.joint_cmd_dim),
+            dtype=torch.float32,
+            device=device,
+        )
+        self.joint_target_delay_steps = torch.zeros(
+            (self.num_envs, self.joint_cmd_dim), dtype=torch.long, device=device
+        )
+        self.joint_target_tau = torch.zeros((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        self.joint_target_scale = torch.ones((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        self.joint_target_bias = torch.zeros((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        self.joint_target_vel_limit = torch.full(
+            (self.num_envs, self.joint_cmd_dim), 1.0e6, dtype=torch.float32, device=device
+        )
+        self.joint_target_deadband = torch.zeros((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        self.joint_target_exec = torch.zeros((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
         self.drop_fail_window = 5
         self.touch_fail_history = torch.zeros((self.num_envs, self.drop_fail_window), dtype=torch.bool, device=device)
         self.touch_fail_history_len = torch.zeros(self.num_envs, dtype=torch.long, device=device)
@@ -173,6 +214,11 @@ class Env(PiBotEnv):
         self.prev_Dd_buf = torch.empty_like(self.eef_dn_controller.Dd)
         self.obs_history_shift_buf = torch.empty((self.num_envs, self.history_len - 1, self.single_obs_dim), dtype=torch.float32, device=device)
         self.action_history_shift_buf = torch.empty((self.num_envs, self.max_delay_steps, self.action_dim), dtype=torch.float32, device=device)
+        self.joint_target_history_shift_buf = torch.empty(
+            (self.num_envs, self.max_joint_target_delay_steps, self.joint_cmd_dim),
+            dtype=torch.float32,
+            device=device,
+        )
         self.touch_fail_history_shift_buf = torch.empty((self.num_envs, self.drop_fail_window - 1), dtype=torch.bool, device=device)
 
         self.get_reward = torch.compile(self.get_reward)
@@ -254,6 +300,114 @@ class Env(PiBotEnv):
     def _get_eef_real_wrench_local(self, eef_real_rot_world_from_local):
         return self._rotate_spatial_to_local(eef_real_rot_world_from_local, self.xwrench_clean)
 
+    def _parse_joint_randomization_range(self, key, default, dtype=torch.float32):
+        value = self.config.get(key, default)
+        tensor = torch.as_tensor(value, dtype=dtype, device=device)
+
+        if tensor.ndim == 0:
+            tensor = tensor.repeat(self.joint_cmd_dim)
+            return torch.stack([tensor, tensor], dim=-1)
+
+        if tensor.ndim == 1:
+            if tensor.shape[0] == 2:
+                return tensor.view(1, 2).repeat(self.joint_cmd_dim, 1)
+            if tensor.shape[0] == self.joint_cmd_dim:
+                return torch.stack([tensor, tensor], dim=-1)
+
+        if tensor.ndim == 2 and tensor.shape == (self.joint_cmd_dim, 2):
+            lower = torch.minimum(tensor[:, 0], tensor[:, 1])
+            upper = torch.maximum(tensor[:, 0], tensor[:, 1])
+            return torch.stack([lower, upper], dim=-1)
+
+        raise ValueError(
+            f"{key} must be a scalar, shape [2], shape [{self.joint_cmd_dim}], or shape [{self.joint_cmd_dim}, 2]"
+        )
+
+    def _parse_joint_randomization_vector(self, key, default):
+        value = self.config.get(key, default)
+        tensor = torch.as_tensor(value, dtype=torch.float32, device=device)
+
+        if tensor.ndim == 0:
+            return tensor.repeat(self.joint_cmd_dim)
+
+        if tensor.ndim == 1 and tensor.shape[0] == self.joint_cmd_dim:
+            return tensor
+
+        raise ValueError(f"{key} must be a scalar or shape [{self.joint_cmd_dim}]")
+
+    def _sample_joint_randomization_range(self, range_tensor):
+        lower = range_tensor[:, 0].unsqueeze(0)
+        upper = range_tensor[:, 1].unsqueeze(0)
+        rand = torch.rand((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        return lower + rand * (upper - lower)
+
+    def _sample_joint_randomization_int_range(self, range_tensor):
+        lower = range_tensor[:, 0].unsqueeze(0)
+        upper = range_tensor[:, 1].unsqueeze(0)
+        span = upper - lower + 1
+        rand = torch.rand((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        return lower + torch.floor(rand * span.to(torch.float32)).to(torch.long)
+
+    def _reset_joint_target_randomizer(self, env_mask):
+        mask_2d = env_mask.unsqueeze(-1)
+        mask_3d = env_mask.view(-1, 1, 1)
+        current_joint_q = self.arm_qpos[:, 0:self.joint_cmd_dim]
+        history_fill = current_joint_q.unsqueeze(1).expand(-1, self.max_joint_target_delay_steps + 1, -1)
+
+        self.joint_target_history = torch.where(mask_3d, history_fill, self.joint_target_history)
+        self.joint_target_exec = torch.where(mask_2d, current_joint_q, self.joint_target_exec)
+
+        sampled_delay = self._sample_joint_randomization_int_range(self.joint_target_delay_steps_range)
+        sampled_tau = torch.clamp(self._sample_joint_randomization_range(self.joint_target_tau_range), min=0.0)
+        sampled_scale = self._sample_joint_randomization_range(self.joint_target_scale_range)
+        sampled_bias = self._sample_joint_randomization_range(self.joint_target_bias_range)
+        sampled_vel_limit = torch.clamp(self._sample_joint_randomization_range(self.joint_target_vel_limit_range), min=0.0)
+        sampled_deadband = torch.clamp(self._sample_joint_randomization_range(self.joint_target_deadband_range), min=0.0)
+
+        if not self.joint_target_rand_enabled:
+            sampled_delay.zero_()
+            sampled_tau.zero_()
+            sampled_scale.fill_(1.0)
+            sampled_bias.zero_()
+            sampled_vel_limit.fill_(1.0e6)
+            sampled_deadband.zero_()
+
+        self.joint_target_delay_steps = torch.where(mask_2d, sampled_delay, self.joint_target_delay_steps)
+        self.joint_target_tau = torch.where(mask_2d, sampled_tau, self.joint_target_tau)
+        self.joint_target_scale = torch.where(mask_2d, sampled_scale, self.joint_target_scale)
+        self.joint_target_bias = torch.where(mask_2d, sampled_bias, self.joint_target_bias)
+        self.joint_target_vel_limit = torch.where(mask_2d, sampled_vel_limit, self.joint_target_vel_limit)
+        self.joint_target_deadband = torch.where(mask_2d, sampled_deadband, self.joint_target_deadband)
+
+    def _apply_joint_target_randomizer(self, target_q):
+        if not self.joint_target_rand_enabled:
+            return target_q
+
+        if self.max_joint_target_delay_steps > 0:
+            self.joint_target_history_shift_buf.copy_(self.joint_target_history[:, :-1])
+            self.joint_target_history[:, 1:].copy_(self.joint_target_history_shift_buf)
+        self.joint_target_history[:, 0].copy_(target_q)
+
+        gather_index = self.joint_target_delay_steps.unsqueeze(1)
+        delayed_target = torch.gather(self.joint_target_history, 1, gather_index).squeeze(1)
+        commanded_target = delayed_target * self.joint_target_scale + self.joint_target_bias
+
+        q_error = commanded_target - self.joint_target_exec
+        q_error = torch.where(torch.abs(q_error) <= self.joint_target_deadband, 0.0, q_error)
+
+        alpha = self.admittance_dt / torch.clamp(self.joint_target_tau + self.admittance_dt, min=self.admittance_dt)
+        alpha = torch.clamp(alpha, 0.0, 1.0)
+        delta_q = alpha * q_error
+
+        max_delta = torch.clamp(self.joint_target_vel_limit, min=0.0) * self.admittance_dt
+        delta_q = torch.clamp(delta_q, -max_delta, max_delta)
+
+        self.joint_target_exec.add_(delta_q)
+        if self.has_joint_target_noise:
+            self.joint_target_exec.add_(torch.randn_like(self.joint_target_exec) * self.joint_target_noise_std)
+
+        return self.joint_target_exec
+
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False, env_mask=None):
         is_global_reset = env_mask is None
         if env_mask is None:
@@ -323,6 +477,7 @@ class Env(PiBotEnv):
 
         mask_3d = mask_2d.unsqueeze(-1) 
         self.action_history = torch.where(mask_3d, 0.0, self.action_history)
+        self._reset_joint_target_randomizer(env_mask)
         drop_mask_2d = env_mask.unsqueeze(-1)
         self.touch_fail_history = torch.where(drop_mask_2d, False, self.touch_fail_history)
         self.touch_fail_history_len = torch.where(env_mask, 0, self.touch_fail_history_len)
@@ -494,7 +649,8 @@ class Env(PiBotEnv):
             self.eef_dn_controller.Dd = torch.where(mask_2d, self.prev_Dd_buf, self.eef_dn_controller.Dd)
 
             q7 = self.arm_qpos[:, 6:7]
-            target_joints = torch.cat([nearest_q, q7], dim=-1)
+            target_joints_left = self._apply_joint_target_randomizer(nearest_q)
+            target_joints = torch.cat([target_joints_left, q7], dim=-1)
 
             # 触发控制、物理引擎计算及力觉清理 (走 5 次 500Hz)
             self.touch_ctrl(target_joints, self.de_tensor, self.fd_tensor)
@@ -653,7 +809,7 @@ class Env(PiBotEnv):
         force_eef_norm = torch.norm(self.xwrench_clean, dim=-1)
 
         # 只对 XY 平面距离给位置引力，让策略先学会平面找孔，再由深度奖励处理 Z 轴插入。
-        r_xy_progress = 400 * (prev_dist_xy - curr_dist_xy)
+        r_xy_progress = 2000 * (prev_dist_xy - curr_dist_xy)
 
         # 动态接触力阈值 (越靠近洞口，允许的摩擦力越大)
         dynamic_force_threshold = 15.0 + 30.0 * torch.clamp(1.0 - (curr_dist_xy / 0.05), min=0.0, max=1.0)
@@ -665,7 +821,7 @@ class Env(PiBotEnv):
         # 当 XY 距离小于 2cm 时，说明已经在洞口边缘了，此时猛烈奖励姿态对齐！
         is_near_hole = (curr_dist_xy < 0.02).float()
         # 基础给 10 分，如果在洞口边缘，再暴增 30 分的权重，逼迫它旋转！
-        dynamic_ori_coef = 100 + 200 * is_near_hole
+        dynamic_ori_coef = 500 + 1000 * is_near_hole
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
         # 稍微减轻初期的接触力惩罚，防止它过度害怕
@@ -691,10 +847,10 @@ class Env(PiBotEnv):
         is_in_chamfer = (err_x < 0.015) & (err_y < 0.015)
         
         # 只要还没进入倒角，就一直鼓励靠近（无论高度是多少）
-        r_z_approach = 200 * (self.prev_err_z - err_z) * (~is_in_chamfer).float()
+        r_z_approach = 1000 * (self.prev_err_z - err_z) * (~is_in_chamfer).float()
 
         # 进入倒角后，切换为按旧版 10ms TCN2 日志等比例放大的高敏感插入奖励
-        r_depth_insert = 1000 * (self.prev_err_z - err_z) * is_in_chamfer.float()
+        r_depth_insert = 5000 * (self.prev_err_z - err_z) * is_in_chamfer.float()
 
         r_depth_progress = r_z_approach + r_depth_insert
 

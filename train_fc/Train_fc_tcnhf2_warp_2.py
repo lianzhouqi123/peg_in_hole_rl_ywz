@@ -64,11 +64,11 @@ config = {
     'action_max': None,
     'hidden_dim': 256,
 
-    'num_steps': 1024, 
-    'step_max': 1024,
+    'num_steps': 256, 
+    'step_max': 3000,
 
     'ppo_epoch': 5, 
-    'mini_batch_size': 2 ** 17,  # 8 个 batch，共更新 24 次
+    'mini_batch_size': 2 ** 15,  # 8 个 batch，共更新 24 次
 
     # 学习率保持平稳
     'actor_lr': 3e-5,
@@ -78,6 +78,7 @@ config = {
     'min_lr': 6e-6,
     'entropy_coef': 3e-3,
     'target_kl': 0.06,
+    'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
     'max_episodes': 400,
     'save_freq': 40,
@@ -102,6 +103,15 @@ config = {
     'camera_jitter_ori': 0.001,
 
     'max_delay_steps': 1,
+
+    'joint_target_rand_enabled': run_mode == "train",  # 是否开启关节目标执行随机化，训练开/测试关
+    'joint_target_delay_steps_range': [0, 3],  # 关节命令延迟步数范围，单位是 100Hz 控制步
+    'joint_target_tau_range': [0.0, 0.06],  # 一阶跟踪时间常数范围，越大表示响应越慢
+    'joint_target_scale_range': [0.98, 1.02],  # 关节目标比例误差范围，模拟命令幅值偏差
+    'joint_target_bias_range': [-0.004, 0.004],  # 关节目标零偏范围，单位 rad
+    'joint_target_vel_limit_range': [2.0, 6.0],  # 关节跟踪速度上限范围，单位 rad/s
+    'joint_target_deadband_range': [0.0, 0.003],  # 关节死区范围，小误差内不响应，单位 rad
+    'joint_target_noise_std': 3e-4,  # 每步叠加到执行目标上的高斯噪声标准差，单位 rad
 }
 
 def main():
