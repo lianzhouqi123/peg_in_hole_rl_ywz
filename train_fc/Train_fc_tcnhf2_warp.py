@@ -61,7 +61,8 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_max': None,
+    'action_min': np.array([-0.05] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.05] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 1024, 
