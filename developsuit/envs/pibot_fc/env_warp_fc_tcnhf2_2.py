@@ -126,8 +126,14 @@ class Env(PiBotEnv):
         self.scale_vel = torch.tensor([2.0, 2.0, 2.0, 1.0, 1.0, 1.0], dtype=torch.float32, device=device)
         self.scale_wrench = torch.tensor([1/30.0, 1/30.0, 1/30.0, 1/10.0, 1/10.0, 1/10.0], dtype=torch.float32, device=device)
 
-        action_min = np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32)
-        action_max = np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32)
+        action_min = np.asarray(
+            self.config.get('action_min', [-0.01] * 6 + [50.0] * 6),
+            dtype=np.float32,
+        )
+        action_max = np.asarray(
+            self.config.get('action_max', [0.01] * 6 + [200.0] * 6),
+            dtype=np.float32,
+        )
         self.action_range = (action_min, action_max)
 
         self.penalty_tensor = torch.tensor(-300.0, dtype=torch.float32, device=device)

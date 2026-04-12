@@ -41,8 +41,8 @@ run_mode = "train"
 
 # 路径设置
 save_file = RESULT_ROOT / "warp_train_fc" / "124"
-load_file_train = None
-load_name = None
+load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
+load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
@@ -61,26 +61,27 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_max': None,
+    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
-    'num_steps': 256, 
-    'step_max': 3000,
+    'num_steps': 512,
+    'step_max': 4096,
 
     'ppo_epoch': 5, 
-    'mini_batch_size': 2 ** 15,  # 8 个 batch，共更新 24 次
+    'mini_batch_size': 2 ** 17,  # 2048*512 下仍保持 8 个 batch，提升长时序稳定性
 
     # 学习率保持平稳
     'actor_lr': 3e-5,
     'critic_lr': 1e-4,
-    'gamma': 0.96,
-    'gae_lambda': 0.95,
+    'gamma': 0.99,
+    'gae_lambda': 0.97,
     'min_lr': 6e-6,
-    'entropy_coef': 3e-3,
-    'target_kl': 0.06,
+    'entropy_coef': 1e-3,
+    'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 400,
+    'max_episodes': 600,
     'save_freq': 40,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -97,21 +98,21 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
-    'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.02,
-    'camera_jitter_ori': 0.001,
+    'obs_noise_range': 0.0015,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
+    'camera_jitter_pos': 5e-5,  # 每步都施加
+    'obs_ori_noise_range': 0.01,
+    'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
 
     'joint_target_rand_enabled': run_mode == "train",  # 是否开启关节目标执行随机化，训练开/测试关
-    'joint_target_delay_steps_range': [0, 3],  # 关节命令延迟步数范围，单位是 100Hz 控制步
-    'joint_target_tau_range': [0.0, 0.06],  # 一阶跟踪时间常数范围，越大表示响应越慢
-    'joint_target_scale_range': [0.98, 1.02],  # 关节目标比例误差范围，模拟命令幅值偏差
-    'joint_target_bias_range': [-0.004, 0.004],  # 关节目标零偏范围，单位 rad
-    'joint_target_vel_limit_range': [2.0, 6.0],  # 关节跟踪速度上限范围，单位 rad/s
-    'joint_target_deadband_range': [0.0, 0.003],  # 关节死区范围，小误差内不响应，单位 rad
-    'joint_target_noise_std': 3e-4,  # 每步叠加到执行目标上的高斯噪声标准差，单位 rad
+    'joint_target_delay_steps_range': [0, 2],  # 小动作训练先减轻执行延迟，否则容易把有效动作吞掉
+    'joint_target_tau_range': [0.0, 0.04],  # 收窄目标跟踪时间常数，降低 10ms 小动作下的过慢响应
+    'joint_target_scale_range': [0.99, 1.01],  # 缩小命令比例误差，保留 sim2real 扰动但不过度破坏信号
+    'joint_target_bias_range': [-0.002, 0.002],  # 小动作阶段减小目标零偏，避免静态偏差占比过大
+    'joint_target_vel_limit_range': [3.0, 6.0],  # 提高最小跟踪速度上限，减少执行侧“跟不上”
+    'joint_target_deadband_range': [0.0, 0.001],  # 减小死区，避免 0.01 幅值下动作落入不响应区
+    'joint_target_noise_std': 1e-4,  # 先降低执行噪声，等收敛后再逐步加回去
 }
 
 def main():
