@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "124"
+save_file = RESULT_ROOT / "warp_train_fc" / "121"
 load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
 load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
