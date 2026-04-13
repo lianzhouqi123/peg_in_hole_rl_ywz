@@ -82,7 +82,7 @@ config = {
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
     'max_episodes': 600,
-    'save_freq': 40,
+    'save_freq': 100,
     'save_dir': save_file,
     'env_load_path': env_load_path,
     
