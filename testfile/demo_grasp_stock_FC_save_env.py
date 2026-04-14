@@ -27,13 +27,14 @@ env_save_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
 if_load_env = False
 # if_load_env = True
 
-pos_rdm_range = np.array([[-0.02, 0.02], [-0.02, 0.02], [0.06, 0.08], [5 /180 * np.pi, 0]])
+pos_rdm_range = np.array([[-0.02, 0.02], [-0.02, 0.02], [0.02, 0.04], [5 /180 * np.pi, 0]])
 config = {
     'vise_base_pos_range': np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 /180 * np.pi, 5 /180 * np.pi]]),
     "stock_pose_init_range": np.array([[-0.005, -0.005]]),
     'step_per_ik': 10,
     'step_move_max': 0.0003,
     'joint_step_max': np.deg2rad(0.05),
+    "vise_open_dis": 0.0055,
 }
 
 
@@ -441,7 +442,9 @@ def grasp_stock():
 
         pos_no_noise = my_env.insert_pose[0:3] + np.array([0., 0., 0.1])
         target_end = np.concatenate([pos_no_noise, q_new])
-        sub_step_move_joint(target_end, 3000, gripper_val=0.065, use_ctrl_touch=True, f_grp=45)
+        target_end_up = target_end + np.array([0.0, 0.0, 0.08, 0, 0, 0, 0])
+        sub_step_move_joint(target_end_up, 3000, gripper_val=0.065, use_ctrl_touch=True, f_grp=45)
+        sub_step_move_joint(target_end, 1000, gripper_val=0.065, use_ctrl_touch=True, f_grp=45)
         sub_step_move(target_end_noisy, 1000, gripper_val=0.065, use_ctrl_touch=True, f_grp=45)
 
         if if_save_env:

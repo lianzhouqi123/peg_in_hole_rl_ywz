@@ -827,7 +827,7 @@ class Env(PiBotEnv):
         # 当 XY 距离小于 2cm 时，说明已经在洞口边缘了，此时猛烈奖励姿态对齐！
         is_near_hole = (curr_dist_xy < 0.02).float()
         # 基础给 10 分，如果在洞口边缘，再暴增 30 分的权重，逼迫它旋转！
-        dynamic_ori_coef = 500 + 1000 * is_near_hole
+        dynamic_ori_coef = 1500 + 3000 * is_near_hole
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
         # 稍微减轻初期的接触力惩罚，防止它过度害怕
