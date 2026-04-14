@@ -830,9 +830,6 @@ class Env(PiBotEnv):
         dynamic_ori_coef = 1500 + 3000 * is_near_hole
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
-        # 稍微减轻初期的接触力惩罚，防止它过度害怕
-        raw_force_penalty = -0.02 * torch.clamp(force_eef_norm - dynamic_force_threshold, min=0.0)
-
         # 盲搜阶段大幅放宽力惩罚，防止策略因为接触摩擦而学会“逃跑”。
         is_searching_blindly = (curr_dist_xy > 0.015).float()
         penalty_scale = 1.0 - 0.9 * is_searching_blindly
@@ -867,10 +864,10 @@ class Env(PiBotEnv):
         current_vel_norm = torch.norm(self.eef_dn_controller.x_c_dot[:, 0:3], dim=-1)
         
         # 判据：如果还没插到底 (err_z > 0.01)，且速度几乎静止 (< 0.005m/s)
-        is_stuck = (err_z > 0.04) & (current_vel_norm < 0.005)
+        is_stuck = (err_z > 0.025) & (current_vel_norm < 0.005)
         
         # 只要你敢卡在边缘装死，每步扣 2 分！逼迫网络左右扭动！
-        r_stuck_penalty = -0.0 * is_stuck.float()
+        r_stuck_penalty = -2.0 * is_stuck.float()
 
         # ==========================================
         # 5. 状态更新与奖励合并

@@ -28,7 +28,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2_2 import Env
+from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2_3 import Env
 from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer_tcn import PPOBufferWarp
@@ -40,10 +40,10 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "123"
+save_file = RESULT_ROOT / "warp_train_fc" / "127"
 load_file_train = None
 load_name = None
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -81,7 +81,7 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 1500,
+    'max_episodes': 1000,
     'save_freq': 300,
     'save_dir': save_file,
     'env_load_path': env_load_path,

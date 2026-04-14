@@ -40,10 +40,12 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "121"
-load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
-load_name = "_best"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
+save_file = RESULT_ROOT / "warp_train_fc" / "126"
+# load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
+# load_name = "_best"
+load_file_train = None
+load_name = None
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -56,7 +58,7 @@ config = {
     'num_envs': 1024 * 2,
 
     # 🌟 【架构升级】：替换原本的 obs_dim，显式定义 TCN 时序结构
-    'history_len': 5,          # 5 步历史视野 (50ms)
+    'history_len': 8,          # 5 步历史视野 (50ms)
     'kin_obs_dim': None,
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
@@ -81,7 +83,7 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 600,
+    'max_episodes': 1000,
     'save_freq': 100,
     'save_dir': save_file,
     'env_load_path': env_load_path,
