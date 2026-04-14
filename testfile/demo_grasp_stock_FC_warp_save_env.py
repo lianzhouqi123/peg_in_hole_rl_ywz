@@ -597,8 +597,8 @@ def generate_state_pool(timestep_control=0.01):
         target_end = torch.cat([pos_no_noise, q_new], dim=-1)
         target_end_up = target_end + torch.tensor([0.0, 0.0, 0.08, 0, 0, 0, 0], device=device)
         sub_step_move_joint(target_end_up, 3000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
-        sub_step_move_joint(target_end, 200, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
-        sub_step_move_joint(target_end_noisy, 300, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
+        sub_step_move_joint(target_end, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
+        sub_step_move_joint(target_end_noisy, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45)
 
         print("6. 计算并提取最后时刻的力矩偏置 (wrench_bias)...")
         wrench_bias = torch.zeros((batch_size, 6), dtype=torch.float32, device=device)
