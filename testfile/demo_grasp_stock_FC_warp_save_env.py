@@ -30,12 +30,16 @@ IK_D6_TCP_M = 0.161 + 0.2
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_low_1e5.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 total_envs = 100000
 batch_size = 10000
 
-# 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, 最大圆锥倾角(rad)]
-pos_rdm_range = torch.tensor([[-0.02, 0.02], [-0.02, 0.02], [0.02, 0.04], [5 / 180 * np.pi, 0]], device=device)
+# 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, [圆锥倾角分段点(rad), 圆锥倾角上限(rad)]]
+pos_rdm_range = torch.tensor([[-0.02, 0.02], [-0.02, 0.02], [0.05, 0.07], [3 / 180 * np.pi, 7 / 180 * np.pi]], device=device)
+save_pose_pos_thresh = 0.0025
+save_pose_rot_thresh = np.deg2rad(2.5)
+save_grip_force_thresh = 25.0
+
 config = {
     "vise_base_pos_range": np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 / 180 * np.pi, 5 / 180 * np.pi]]),
     "stock_pose_init_range": np.array([[-0.005, 0.015]]),
@@ -568,8 +572,24 @@ def generate_state_pool(timestep_control=0.01):
 
         new_pos = my_env.insert_pose[:, 0:3] + pos_noise
 
-        cone_half_angle = pos_rdm_range[3, 0]
-        tilt_angle = torch.empty(batch_size, device=device).uniform_(0.0, cone_half_angle)
+        cone_half_angle_split = pos_rdm_range[3, 0]
+        cone_half_angle_max = pos_rdm_range[3, 1]
+        if cone_half_angle_max < cone_half_angle_split:
+            raise ValueError("pos_rdm_range[3, 1] must be >= pos_rdm_range[3, 0] for segmented cone-angle sampling.")
+        sample_first_segment = torch.rand(batch_size, device=device) < (1.0 / 3.0)
+        tilt_angle = torch.empty(batch_size, device=device)
+        first_count = int(sample_first_segment.sum().item())
+        second_count = batch_size - first_count
+        if first_count > 0:
+            tilt_angle[sample_first_segment] = (
+                torch.rand(first_count, device=device) * cone_half_angle_split
+            )
+        if second_count > 0:
+            tilt_angle[~sample_first_segment] = (
+                cone_half_angle_split
+                + torch.rand(second_count, device=device)
+                * (cone_half_angle_max - cone_half_angle_split)
+            )
         azimuth = torch.empty(batch_size, device=device).uniform_(0.0, 2 * math.pi)
 
         qw = torch.cos(tilt_angle / 2.0)
@@ -610,6 +630,12 @@ def generate_state_pool(timestep_control=0.01):
             wrench_bias += my_env.xwrench_eef_left
         wrench_bias /= 50.0
 
+        pose_pos_err = torch.linalg.norm(my_env.xpose_left[:, 0:3] - target_end_noisy[:, 0:3], dim=-1)
+        pose_rot_err = _quat_angle_wxyz_torch(my_env.xpose_left[:, 3:7], target_end_noisy[:, 3:7])
+        pose_close_mask = (pose_pos_err < save_pose_pos_thresh) & (pose_rot_err < save_pose_rot_thresh)
+        grip_force = my_env.zk_controller.T_touch_filtered
+        grip_force_ok_mask = grip_force > save_grip_force_thresh
+
         # ==========================================
         # 4. 提取底层状态并保存到 CPU 内存字典中
         # ==========================================
@@ -639,15 +665,28 @@ def generate_state_pool(timestep_control=0.01):
             "wrench_bias": wrench_bias.cpu().clone()
         }
 
-        valid_env_mask = (~invalid_env_mask).cpu()
+        valid_env_mask_torch = (~invalid_env_mask) & pose_close_mask & grip_force_ok_mask
+        valid_env_mask = valid_env_mask_torch.cpu()
         saved_env_count = int(valid_env_mask.sum().item())
-        dropped_env_count = int(invalid_env_mask.sum().item())
+        dropped_env_count = batch_size - saved_env_count
+
+        dropped_ik_count = int(invalid_env_mask.sum().item())
+        dropped_pose_count = int((~pose_close_mask).sum().item())
+        dropped_force_count = int((~grip_force_ok_mask).sum().item())
 
         if dropped_env_count > 0:
             print(
                 f"[State Pool] drop {dropped_env_count} envs from batch {batch_idx + 1} "
-                "because IK reported unreachable targets."
+                f"(IK fail: {dropped_ik_count}, pose mismatch: {dropped_pose_count}, grip force low: {dropped_force_count})."
             )
+            if torch.any(~valid_env_mask_torch):
+                failed_mask = ~valid_env_mask_torch
+                print(
+                    f"[State Pool] failed env stats | "
+                    f"pos_err_mean={pose_pos_err[failed_mask].mean().item():.4f} m, "
+                    f"rot_err_mean={np.rad2deg(pose_rot_err[failed_mask].mean().item()):.2f} deg, "
+                    f"grip_force_mean={grip_force[failed_mask].mean().item():.2f}"
+                )
 
         for key, tensor_data in batch_state_pool.items():
             if key not in global_state_pool:

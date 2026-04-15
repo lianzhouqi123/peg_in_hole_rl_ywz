@@ -206,6 +206,17 @@ class Env(PiBotEnv):
         )
         self.joint_target_deadband = torch.zeros((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
         self.joint_target_exec = torch.zeros((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
+        self.controller_num_joints = self.controller.integral.shape[1]
+        default_controller_kp = self.controller.default_kp[0]
+        default_controller_damping = self.controller.default_damping_ratio[0]
+        self.controller_gain_rand_enabled = bool(self.config.get('controller_gain_rand_enabled', False))
+        self.controller_gain_integral_scale = float(np.clip(self.config.get('controller_gain_integral_scale', 0.0), 0.0, 1.0))
+        self.controller_kp_range = self._parse_controller_randomization_range(
+            'controller_kp_range', default_controller_kp
+        )
+        self.controller_damping_ratio_range = self._parse_controller_randomization_range(
+            'controller_damping_ratio_range', default_controller_damping
+        )
         self.drop_fail_window = 5
         self.touch_fail_history = torch.zeros((self.num_envs, self.drop_fail_window), dtype=torch.bool, device=device)
         self.touch_fail_history_len = torch.zeros(self.num_envs, dtype=torch.long, device=device)
@@ -354,6 +365,58 @@ class Env(PiBotEnv):
         rand = torch.rand((self.num_envs, self.joint_cmd_dim), dtype=torch.float32, device=device)
         return lower + torch.floor(rand * span.to(torch.float32)).to(torch.long)
 
+    def _parse_controller_randomization_range(self, key, default):
+        value = self.config.get(key, default)
+        tensor = torch.as_tensor(value, dtype=torch.float32, device=device)
+
+        if tensor.ndim == 0:
+            tensor = tensor.repeat(self.controller_num_joints)
+            return torch.stack([tensor, tensor], dim=-1)
+
+        if tensor.ndim == 1:
+            if tensor.shape[0] == 2:
+                return tensor.view(1, 2).repeat(self.controller_num_joints, 1)
+            if tensor.shape[0] == self.controller_num_joints:
+                return torch.stack([tensor, tensor], dim=-1)
+
+        if tensor.ndim == 2 and tensor.shape == (self.controller_num_joints, 2):
+            lower = torch.minimum(tensor[:, 0], tensor[:, 1])
+            upper = torch.maximum(tensor[:, 0], tensor[:, 1])
+            return torch.stack([lower, upper], dim=-1)
+
+        raise ValueError(
+            f"{key} must be a scalar, shape [2], shape [{self.controller_num_joints}], "
+            f"or shape [{self.controller_num_joints}, 2]"
+        )
+
+    def _sample_controller_randomization_range(self, range_tensor):
+        lower = range_tensor[:, 0].unsqueeze(0)
+        upper = range_tensor[:, 1].unsqueeze(0)
+        rand = torch.rand((self.num_envs, self.controller_num_joints), dtype=torch.float32, device=device)
+        return lower + rand * (upper - lower)
+
+    def _reset_controller_gain_randomizer(self, env_mask):
+        mask_2d = env_mask.unsqueeze(-1)
+
+        sampled_kp = self._sample_controller_randomization_range(self.controller_kp_range)
+        sampled_damping_ratio = self._sample_controller_randomization_range(self.controller_damping_ratio_range)
+        sampled_kp = torch.clamp(sampled_kp, min=1e-3)
+        sampled_damping_ratio = torch.clamp(sampled_damping_ratio, min=1e-4)
+
+        if not self.controller_gain_rand_enabled:
+            sampled_kp = self.controller.default_kp
+            sampled_damping_ratio = self.controller.default_damping_ratio
+
+        self.controller.set_pd_gains(
+            kp=sampled_kp,
+            damping_ratio=sampled_damping_ratio,
+            env_mask=env_mask,
+        )
+
+        if self.controller_gain_rand_enabled:
+            scaled_integral = self.controller.integral * self.controller_gain_integral_scale
+            self.controller.integral = torch.where(mask_2d, scaled_integral, self.controller.integral)
+
     def _reset_joint_target_randomizer(self, env_mask):
         mask_2d = env_mask.unsqueeze(-1)
         mask_3d = env_mask.view(-1, 1, 1)
@@ -423,6 +486,7 @@ class Env(PiBotEnv):
 
         # 1. 调用父类重置底层物理状态 (这步会产生 self.sampled_idx)
         super().reset(if_reset_data=if_reset_data, if_vise_open_rdm=if_vise_open_rdm, if_vise_base_rdm=if_vise_base_rdm, env_mask=env_mask)
+        self._reset_controller_gain_randomizer(env_mask)
 
         # ==========================================
         # 🌟 修改点 1：提取并应用 wrench_bias
@@ -830,9 +894,6 @@ class Env(PiBotEnv):
         dynamic_ori_coef = 1500 + 3000 * is_near_hole
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
-        # 稍微减轻初期的接触力惩罚，防止它过度害怕
-        raw_force_penalty = -0.02 * torch.clamp(force_eef_norm - dynamic_force_threshold, min=0.0)
-
         # 盲搜阶段大幅放宽力惩罚，防止策略因为接触摩擦而学会“逃跑”。
         is_searching_blindly = (curr_dist_xy > 0.015).float()
         penalty_scale = 1.0 - 0.9 * is_searching_blindly
@@ -867,10 +928,10 @@ class Env(PiBotEnv):
         current_vel_norm = torch.norm(self.eef_dn_controller.x_c_dot[:, 0:3], dim=-1)
         
         # 判据：如果还没插到底 (err_z > 0.01)，且速度几乎静止 (< 0.005m/s)
-        is_stuck = (err_z > 0.04) & (current_vel_norm < 0.005)
+        is_stuck = (err_z > 0.025) & (current_vel_norm < 0.005)
         
         # 只要你敢卡在边缘装死，每步扣 2 分！逼迫网络左右扭动！
-        r_stuck_penalty = -0.0 * is_stuck.float()
+        r_stuck_penalty = -2.0 * is_stuck.float()
 
         # ==========================================
         # 5. 状态更新与奖励合并

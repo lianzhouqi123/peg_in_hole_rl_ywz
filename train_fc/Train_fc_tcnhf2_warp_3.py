@@ -28,7 +28,7 @@ os.environ["LIBRARY_PATH"] = ":".join(cuda_stub_paths) + ":" + current_lib_path
 # ==========================================
 # 导入全新的全并行 GPU/Warp 模块
 # ==========================================
-from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2_2 import Env
+from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2_3 import Env
 from developsuit.DRL_utils.NN.TCN_nn2 import ActorNetwork, PPOValueNetwork
 from developsuit.DRL_utils.PPO.Policy import PPO
 from developsuit.DRL_utils.Buffer.buffer_tcn import PPOBufferWarp
@@ -40,10 +40,10 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "123"
+save_file = RESULT_ROOT / "warp_train_fc" / "128"
 load_file_train = None
 load_name = None
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -81,7 +81,7 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 1500,
+    'max_episodes': 800,
     'save_freq': 300,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -104,6 +104,11 @@ config = {
     'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
+
+    'controller_gain_rand_enabled': run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
+    'controller_kp_range': [4000.0, 6000.0],  # 围绕默认 kp=6500 做保守扰动，避免初始状态过冲
+    'controller_damping_ratio_range': [0.32, 0.5],  # 轻度扰动阻尼比，兼顾鲁棒性与稳定性
+    'controller_gain_integral_scale': 0.0,  # reset 后增益变化时将旧积分项清零，避免第一拍冲击
 
     'joint_target_rand_enabled': run_mode == "train",  # 是否开启关节目标执行随机化，训练开/测试关
     'joint_target_delay_steps_range': [0, 2],  # 小动作训练先减轻执行延迟，否则容易把有效动作吞掉

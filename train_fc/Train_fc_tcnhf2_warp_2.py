@@ -40,10 +40,12 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "121"
-load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
-load_name = "_best"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
+save_file = RESULT_ROOT / "warp_train_fc" / "126"
+# load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
+# load_name = "_best"
+load_file_train = None
+load_name = None
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -56,7 +58,7 @@ config = {
     'num_envs': 1024 * 2,
 
     # 🌟 【架构升级】：替换原本的 obs_dim，显式定义 TCN 时序结构
-    'history_len': 5,          # 5 步历史视野 (50ms)
+    'history_len': 8,          # 5 步历史视野 (50ms)
     'kin_obs_dim': None,
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
@@ -82,7 +84,7 @@ config = {
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
     'max_episodes': 600,
-    'save_freq': 100,
+    'save_freq': 200,
     'save_dir': save_file,
     'env_load_path': env_load_path,
     
@@ -98,12 +100,17 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.0015,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
+    'obs_noise_range': 0.0025,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
     'camera_jitter_pos': 5e-5,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.015,
     'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
+
+    'controller_gain_rand_enabled': run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
+    'controller_kp_range': [5000.0, 6000.0],  # 围绕默认 kp=6500 做保守扰动，避免初始状态过冲
+    'controller_damping_ratio_range': [0.32, 0.4],  # 轻度扰动阻尼比，兼顾鲁棒性与稳定性
+    'controller_gain_integral_scale': 0.0,  # reset 后增益变化时将旧积分项清零，避免第一拍冲击
 
     'joint_target_rand_enabled': run_mode == "train",  # 是否开启关节目标执行随机化，训练开/测试关
     'joint_target_delay_steps_range': [0, 2],  # 小动作训练先减轻执行延迟，否则容易把有效动作吞掉
