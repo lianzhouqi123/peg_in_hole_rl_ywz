@@ -83,8 +83,8 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 1000,
-    'save_freq': 100,
+    'max_episodes': 600,
+    'save_freq': 200,
     'save_dir': save_file,
     'env_load_path': env_load_path,
     
@@ -100,12 +100,17 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.0015,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
+    'obs_noise_range': 0.0025,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
     'camera_jitter_pos': 5e-5,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.015,
     'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
+
+    'controller_gain_rand_enabled': run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
+    'controller_kp_range': [5000.0, 6000.0],  # 围绕默认 kp=6500 做保守扰动，避免初始状态过冲
+    'controller_damping_ratio_range': [0.32, 0.4],  # 轻度扰动阻尼比，兼顾鲁棒性与稳定性
+    'controller_gain_integral_scale': 0.0,  # reset 后增益变化时将旧积分项清零，避免第一拍冲击
 
     'joint_target_rand_enabled': run_mode == "train",  # 是否开启关节目标执行随机化，训练开/测试关
     'joint_target_delay_steps_range': [0, 2],  # 小动作训练先减轻执行延迟，否则容易把有效动作吞掉

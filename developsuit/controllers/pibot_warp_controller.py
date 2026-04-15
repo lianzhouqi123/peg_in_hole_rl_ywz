@@ -20,18 +20,57 @@ class PiBot_Warp_Controller:
         self.M_full = wp.to_torch(self.mjw_data.qM)  # nM 是 MuJoCo 的质量矩阵
         self.bias_full = wp.to_torch(self.mjw_data.qfrc_bias)
         self._timestep = timestep
+        self.num_joints = len(jnt_dof_adrs)
 
-        # 增益转为 Tensor 并移动到 GPU (Shape: [1, num_joints])
-        self._kp = torch.tensor(kp, device=device).float()
-        self._kd = 2 * torch.sqrt(self._kp) * damping_ratio
-        self._ki = torch.tensor(ki, device=device).float()
+        # 增益转为 Tensor 并移动到 GPU，统一扩展为 [nworld, num_joints]
+        self._kp = self._expand_gain_tensor(kp)
+        self._damping_ratio = self._expand_gain_tensor(damping_ratio)
+        self._kd = 2 * torch.sqrt(torch.clamp(self._kp, min=1e-8)) * self._damping_ratio
+        self._ki = self._expand_gain_tensor(ki)
+        self.default_kp = self._kp.clone()
+        self.default_damping_ratio = self._damping_ratio.clone()
+        self.default_ki = self._ki.clone()
 
         self._min_effort = min_effort
         self._max_effort = max_effort
 
         # 积分项初始化 (Shape: [nworld, num_joints])
-        num_joints = len(jnt_dof_adrs)
-        self.integral = torch.zeros((nworld, num_joints), device=device)
+        self.integral = torch.zeros((nworld, self.num_joints), device=device)
+
+    def _expand_gain_tensor(self, value):
+        tensor = torch.as_tensor(value, dtype=torch.float32, device=self.device)
+
+        if tensor.ndim == 0:
+            return tensor.expand(self.nworld, self.num_joints).clone()
+
+        if tensor.ndim == 1:
+            if tensor.shape[0] == self.num_joints:
+                return tensor.unsqueeze(0).expand(self.nworld, -1).clone()
+            if tensor.shape[0] == self.nworld:
+                return tensor.unsqueeze(-1).expand(-1, self.num_joints).clone()
+
+        if tensor.ndim == 2 and tensor.shape == (self.nworld, self.num_joints):
+            return tensor.clone()
+
+        raise ValueError(
+            f"gain tensor must be scalar, shape [{self.num_joints}], shape [{self.nworld}], "
+            f"or shape [{self.nworld}, {self.num_joints}]"
+        )
+
+    def set_pd_gains(self, kp=None, damping_ratio=None, env_mask=None):
+        kp_tgt = self._kp if kp is None else self._expand_gain_tensor(kp)
+        damping_ratio_tgt = self._damping_ratio if damping_ratio is None else self._expand_gain_tensor(damping_ratio)
+
+        if env_mask is None:
+            self._kp = kp_tgt.clone()
+            self._damping_ratio = damping_ratio_tgt.clone()
+        else:
+            env_mask = torch.as_tensor(env_mask, dtype=torch.bool, device=self.device)
+            mask_2d = env_mask.unsqueeze(-1)
+            self._kp = torch.where(mask_2d, kp_tgt, self._kp)
+            self._damping_ratio = torch.where(mask_2d, damping_ratio_tgt, self._damping_ratio)
+
+        self._kd = 2 * torch.sqrt(torch.clamp(self._kp, min=1e-8)) * self._damping_ratio
 
     def run(self, target_qpos, target_ddq_grp=None, grp_joint_id=None):
         """

@@ -38,7 +38,7 @@ from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2 import Env
 TOTAL_TEST_EPISODES = 2500  # 测试总轮数
 NUM_ENVS = 2500             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_fc" / "122"  # 记得改环境编号
+load_file_test = RESULT_ROOT / "warp_train_fc" / "121"  # 记得改环境编号
 # load_name = None
 load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
@@ -49,7 +49,7 @@ config = {
     'num_envs': 2048,
 
     # 🌟 【架构升级】：替换原本的 obs_dim，显式定义 TCN 时序结构
-    'history_len': 8,          # 5 步历史视野 (50ms)
+    'history_len': 5,          # 5 步历史视野 (50ms)
     'kin_obs_dim': None,
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)

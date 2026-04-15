@@ -447,7 +447,7 @@ class Env(PiBotEnv):
 
         current_pos_err = np.linalg.norm(self.grasp_pose[0:3] - self.insert_pose[0:3])
         is_nan = np.isnan(current_pos_err)
-        runaway_fail = current_pos_err > 0.15
+        runaway_fail = current_pos_err > 0.4
         fail = accumulated_ik_fail or accumulated_drop_fail or runaway_fail or is_nan
 
         if fail:
