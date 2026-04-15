@@ -41,11 +41,11 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "125"
-load_name = None
-# load_name = "_best"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "128"
+# load_name = None
+load_name = "_best"
 # load_name = "_120"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -67,7 +67,7 @@ config = {
     'num_envs': 2048,
 
     # 🌟 【架构升级】：替换原本的 obs_dim，显式定义 TCN 时序结构
-    'history_len': 5,          # 5 步历史视野 (50ms)
+    'history_len': 8,          # 5 步历史视野 (50ms)
     'kin_obs_dim': None,
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
