@@ -30,19 +30,23 @@ IK_D6_TCP_M = 0.161 + 0.2
 # 【配置项】
 # ==========================================
 if_save_env = True
-env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
+env_save_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide2_1e5.pt"
 total_envs = 100000
 batch_size = 10000
 
 # 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, [圆锥倾角分段点(rad), 圆锥倾角上限(rad)]]
-pos_rdm_range = torch.tensor([[-0.02, 0.02], [-0.02, 0.02], [0.05, 0.07], [3 / 180 * np.pi, 7 / 180 * np.pi]], device=device)
+pos_rdm_range = torch.tensor([[-0.025, 0.025], [-0.025, 0.025], [0.05, 0.06], [2 / 180 * np.pi, 6 / 180 * np.pi]], device=device)
 save_pose_pos_thresh = 0.0025
 save_pose_rot_thresh = np.deg2rad(2.5)
 save_grip_force_thresh = 25.0
 
 config = {
     "vise_base_pos_range": np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 / 180 * np.pi, 5 / 180 * np.pi]]),
-    "stock_pose_init_range": np.array([[-0.005, 0.015]]),
+    "stock_pose_init_range": np.array([
+        [0.0, 0.0],
+        [-0.015, -0.005],
+        [-0.005, 0.01],
+    ]),
     "step_per_ik": 10,
     "step_move_max": 0.0003,
     "joint_step_max": np.deg2rad(0.05),
@@ -80,14 +84,18 @@ def _sample_pose_with_xy_yaw_torch(base_pose, pose_range):
     if base_pose.dim() == 1:
         base_pose = base_pose.unsqueeze(0)
 
-    pose_range = torch.as_tensor(pose_range, dtype=torch.float32, device=device).reshape(1, 2)
+    pose_range = torch.as_tensor(pose_range, dtype=torch.float32, device=device).reshape(3, 2)
     num_envs = base_pose.shape[0]
 
-    rand_pose = torch.zeros((num_envs, 1), dtype=torch.float32, device=device)
-    rand_pose[:, 0].uniform_(float(pose_range[0, 0]), float(pose_range[0, 1]))
+    local_offset = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
+    local_offset[:, 0].uniform_(float(pose_range[0, 0]), float(pose_range[0, 1]))
+    local_offset[:, 1].uniform_(float(pose_range[1, 0]), float(pose_range[1, 1]))
+    local_offset[:, 2].uniform_(float(pose_range[2, 0]), float(pose_range[2, 1]))
 
     sampled_pose = base_pose.clone()
-    sampled_pose[:, 2] += rand_pose[:, 0]
+    grasp_rot_world = quat2mat(base_pose[:, 3:7])
+    world_offset = torch.bmm(grasp_rot_world, local_offset.unsqueeze(-1)).squeeze(-1)
+    sampled_pose[:, 0:3] += world_offset
 
     return sampled_pose
 

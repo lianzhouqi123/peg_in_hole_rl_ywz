@@ -177,6 +177,92 @@ class Env(PiBotEnv):
         self.max_delay_steps = self.config.get("max_delay_steps", 0)
         self.action_history = np.zeros((self.max_delay_steps + 1, self.action_dim), dtype=np.float32)
         self.delay_steps = 0
+        self.controller_num_joints = self.controller.integral.shape[0]
+        default_controller_kp = np.asarray(self.controller.default_kp, dtype=np.float32)
+        default_controller_damping = np.asarray(self.controller.default_damping_ratio, dtype=np.float32)
+        gain_mode_default = "randomize" if self.config.get("controller_gain_rand_enabled", False) else "default"
+        self.controller_gain_mode = str(self.config.get("controller_gain_mode", gain_mode_default)).lower()
+        if self.controller_gain_mode not in {"default", "randomize", "fixed"}:
+            raise ValueError("controller_gain_mode must be one of: 'default', 'randomize', 'fixed'")
+        self.controller_gain_integral_scale = float(np.clip(self.config.get("controller_gain_integral_scale", 0.0), 0.0, 1.0))
+        self.controller_kp_range = self._parse_controller_randomization_range(
+            "controller_kp_range", default_controller_kp
+        )
+        self.controller_damping_ratio_range = self._parse_controller_randomization_range(
+            "controller_damping_ratio_range", default_controller_damping
+        )
+        self.controller_kp_fixed = self._parse_controller_gain_vector(
+            "controller_kp_fixed", default_controller_kp
+        )
+        self.controller_damping_ratio_fixed = self._parse_controller_gain_vector(
+            "controller_damping_ratio_fixed", default_controller_damping
+        )
+
+    def _parse_controller_randomization_range(self, key, default):
+        value = self.config.get(key, default)
+        arr = np.asarray(value, dtype=np.float32)
+
+        if arr.ndim == 0:
+            arr = np.full(self.controller_num_joints, float(arr), dtype=np.float32)
+            return np.stack([arr, arr], axis=-1)
+
+        if arr.ndim == 1:
+            if arr.shape[0] == 2:
+                return np.tile(arr.reshape(1, 2), (self.controller_num_joints, 1)).astype(np.float32, copy=True)
+            if arr.shape[0] == self.controller_num_joints:
+                return np.stack([arr, arr], axis=-1).astype(np.float32, copy=True)
+
+        if arr.ndim == 2 and arr.shape == (self.controller_num_joints, 2):
+            lower = np.minimum(arr[:, 0], arr[:, 1])
+            upper = np.maximum(arr[:, 0], arr[:, 1])
+            return np.stack([lower, upper], axis=-1).astype(np.float32, copy=True)
+
+        raise ValueError(
+            f"{key} must be a scalar, shape [2], shape [{self.controller_num_joints}], "
+            f"or shape [{self.controller_num_joints}, 2]"
+        )
+
+    def _parse_controller_gain_vector(self, key, default):
+        value = self.config.get(key, default)
+        arr = np.asarray(value, dtype=np.float32)
+
+        if arr.ndim == 0:
+            return np.full(self.controller_num_joints, float(arr), dtype=np.float32)
+
+        arr = arr.reshape(-1).astype(np.float32, copy=False)
+        if arr.shape[0] == self.controller_num_joints:
+            return arr.copy()
+
+        raise ValueError(f"{key} must be a scalar or shape [{self.controller_num_joints}]")
+
+    def _sample_controller_randomization_range(self, range_array):
+        lower = range_array[:, 0]
+        upper = range_array[:, 1]
+        return lower + np.random.rand(self.controller_num_joints).astype(np.float32) * (upper - lower)
+
+    def _reset_controller_gain_mode(self):
+        if self.controller_gain_mode == "default":
+            target_kp = self.controller.default_kp
+            target_damping_ratio = self.controller.default_damping_ratio
+        elif self.controller_gain_mode == "fixed":
+            target_kp = self.controller_kp_fixed
+            target_damping_ratio = self.controller_damping_ratio_fixed
+        else:
+            target_kp = np.clip(
+                self._sample_controller_randomization_range(self.controller_kp_range),
+                a_min=1e-3,
+                a_max=None,
+            )
+            target_damping_ratio = np.clip(
+                self._sample_controller_randomization_range(self.controller_damping_ratio_range),
+                a_min=1e-4,
+                a_max=None,
+            )
+
+        self.controller.set_pd_gains(kp=target_kp, damping_ratio=target_damping_ratio)
+
+        if self.controller_gain_mode != "default":
+            self.controller.integral[:] = self.controller.integral * self.controller_gain_integral_scale
 
     def reset(self, if_reset_data=False, if_vise_open_rdm=False, if_vise_base_rdm=False):
         noise_v_linear = self.noise_v_linear
@@ -193,6 +279,8 @@ class Env(PiBotEnv):
         finally:
             self.noise_v_linear = noise_v_linear
             self.noise_v_angular = noise_v_angular
+
+        self._reset_controller_gain_mode()
 
         self.ctrl_frame_rot_world_from_local = self._get_current_ctrl_rot_world_from_local()
         current_pose = self.xpose_left[0]

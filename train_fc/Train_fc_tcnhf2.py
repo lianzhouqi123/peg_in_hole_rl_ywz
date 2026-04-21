@@ -41,11 +41,11 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "128"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "131"
 # load_name = None
 load_name = "_best"
 # load_name = "_120"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide2_1e5.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -72,8 +72,8 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
-    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
+    'action_min': np.array([-0.03] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.03] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 1000, 
@@ -106,14 +106,22 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
-    'camera_jitter_pos': 0.0001,  # 每步都施加
-    'obs_ori_noise_range': 0.02,
-    'camera_jitter_ori': 0.001,
+    'obs_noise_range': 0.0015,  # 注入正负 2 毫米的最大视觉标定误差
+    'camera_jitter_pos': 5e-5,  # 每步都施加
+    'obs_ori_noise_range': 0.01,
+    'camera_jitter_ori': 5e-4,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.2, 0.2, 0.2]),
     'wrench_drift_range': np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]),
     'max_delay_steps': 1,
+
+    'controller_gain_mode': 'default',  # 'default' / 'randomize' / 'fixed'
+    'controller_gain_rand_enabled': run_mode == "train",  # 兼容旧配置；未显式指定 mode 时才会用到
+    'controller_kp_range': [5000.0, 6000.0],
+    'controller_damping_ratio_range': [0.32, 0.4],
+    'controller_gain_integral_scale': 0.0,
+    'controller_kp_fixed': 5000.0,  # 当 mode='fixed' 时生效
+    'controller_damping_ratio_fixed': 0.4,  # 当 mode='fixed' 时生效
 }
 def show_first_episode_wrench_plot_figure(step_ids, xwrench_list, xwrench_clean_list):
     xwrench_array = np.asarray(xwrench_list, dtype=np.float32)

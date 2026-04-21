@@ -40,12 +40,12 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "126"
+save_file = RESULT_ROOT / "warp_train_fc" / "132"
 # load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
 # load_name = "_best"
 load_file_train = None
 load_name = None
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide2_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -63,8 +63,8 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
-    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
+    'action_min': np.array([-0.02] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.02] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 512,
@@ -83,8 +83,8 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 600,
-    'save_freq': 200,
+    'max_episodes': 800,
+    'save_freq': 1000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
     
@@ -100,9 +100,9 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.0025,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
+    'obs_noise_range': 0.0015,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
     'camera_jitter_pos': 5e-5,  # 每步都施加
-    'obs_ori_noise_range': 0.015,
+    'obs_ori_noise_range': 0.01,
     'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
