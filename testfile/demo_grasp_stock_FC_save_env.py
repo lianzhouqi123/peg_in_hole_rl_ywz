@@ -10,6 +10,7 @@ LOG_ROOT = PROJECT_ROOT / "log"
 
 from developsuit.envs.pibot_base_env.pibotenv_FC_HF import PiBotEnv
 from developsuit.utils.kine import fkine_ee_m
+from developsuit.utils.transform_utils import quat2mat
 import matplotlib.pyplot as plt
 import numpy as np
 import time, os
@@ -30,7 +31,11 @@ if_load_env = False
 pos_rdm_range = np.array([[-0.02, 0.02], [-0.02, 0.02], [0.02, 0.04], [5 /180 * np.pi, 0]])
 config = {
     'vise_base_pos_range': np.array([[-0.05, 0.05], [-0.05, 0.05], [-5 /180 * np.pi, 5 /180 * np.pi]]),
-    "stock_pose_init_range": np.array([[-0.005, -0.005]]),
+    "stock_pose_init_range": np.array([
+        [0.0, 0.0],
+        [-0.015, -0.005],
+        [-0.005, 0.01],
+    ]),
     'step_per_ik': 10,
     'step_move_max': 0.0003,
     'joint_step_max': np.deg2rad(0.05),
@@ -61,12 +66,15 @@ def _quat_multiply_wxyz(q1, q2):
 
 def _sample_pose_with_xy_yaw(base_pose, pose_range):
     sampled_pose = np.asarray(base_pose, dtype=np.float64).reshape(7).copy()
-    pose_range = np.asarray(pose_range, dtype=np.float64).reshape(1, 2)
+    pose_range = np.asarray(pose_range, dtype=np.float64).reshape(3, 2)
 
-    rand_pose = np.zeros(1, dtype=np.float64)
-    rand_pose[0] = np.random.uniform(pose_range[0, 0], pose_range[0, 1])
+    local_offset = np.zeros(3, dtype=np.float64)
+    local_offset[0] = np.random.uniform(pose_range[0, 0], pose_range[0, 1])
+    local_offset[1] = np.random.uniform(pose_range[1, 0], pose_range[1, 1])
+    local_offset[2] = np.random.uniform(pose_range[2, 0], pose_range[2, 1])
 
-    sampled_pose[2] += rand_pose[0]
+    grasp_rot_world = quat2mat(sampled_pose[3:7])
+    sampled_pose[0:3] += grasp_rot_world @ local_offset
 
     return sampled_pose
 

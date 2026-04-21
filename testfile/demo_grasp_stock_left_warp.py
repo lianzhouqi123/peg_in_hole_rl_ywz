@@ -1,269 +1,222 @@
-import os, sys
+import math
+import sys
+import time
 from pathlib import Path
+
+import numpy as np
+import torch
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-RESULT_ROOT = PROJECT_ROOT / "result"
-LOG_ROOT = PROJECT_ROOT / "log"
+from developsuit.envs.pibot_base_env.pibotenv_FC_HF_warp import PiBotEnv
 
-from developsuit.envs.pibot_base_env.pibotenv_left_warp import PiBotEnv
-from developsuit.utils.transform_utils_torch import *
-import matplotlib.pyplot as plt
-import time
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-if_plot = False
-# if_plot = True
-if_test_time = False
-# if_test_time = True
 
-def grasp_stock_torch(num_envs=1, show_mode="no_show", timestep_control=0.01):
-    # --- 配置参数 ---
-    step_per_ik = 10
-    step_move_max = 0.0003
+env_num = 10000
 
-    my_env = PiBotEnv(num_envs=num_envs, show_mode=show_mode, timestep_control=timestep_control)
-    my_env.reset()
+# 随机域：[X偏移, Y偏移, Z悬停高度+Z扰动, [圆锥倾角分段点(rad), 圆锥倾角上限(rad)]]
+pos_rdm_range = torch.tensor(
+    [[-0.02, 0.02], [-0.02, 0.02], [0.05, 0.07], [3 / 180 * np.pi, 7 / 180 * np.pi]],
+    device=device,
+)
+config = {
+    "vise_base_pos_range": np.array(
+        [[-0.05, 0.05], [-0.05, 0.05], [-5 / 180 * np.pi, 5 / 180 * np.pi]],
+        dtype=np.float32,
+    ),
+    "stock_pose_init_range": np.array([[-0.005, 0.015]], dtype=np.float32),
+    "step_per_ik": 10,
+    "step_move_max": 0.0003,
+    "vise_open_dis": 0.0055,
+    "wrench_noise_std": np.array([0.5, 0.5, 0.5, 0.1, 0.1, 0.1], dtype=np.float32),
+    "wrench_drift_range": np.array([0.5, 0.5, 0.5, 0.1, 0.1, 0.1], dtype=np.float32),
+}
 
-    # 预分配存储空间 (用于绘图，仅保存 env_0 的数据以节省内存)
-    # 假设总步数约 10000 步
-    max_total_steps = 12000
-    log_arm_q = torch.zeros((max_total_steps, 7), device=device)
-    log_arm_x = torch.zeros((max_total_steps, 7), device=device)
-    log_target_q = torch.zeros((max_total_steps, 7), device=device)
-    log_target_x = torch.zeros((max_total_steps, 7), device=device)
-    log_touch_force = torch.zeros((max_total_steps, 2), device=device)
-    log_xwrench = torch.zeros((max_total_steps, 6), device=device)
 
-    # 状态变量
-    target_q = my_env.arm_qpos[:, 0:7].clone()
+def _format_duration(seconds):
+    seconds = max(float(seconds), 0.0)
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = seconds - hours * 3600 - minutes * 60
+    if hours > 0:
+        return f"{hours:d}h {minutes:02d}m {secs:05.2f}s"
+    if minutes > 0:
+        return f"{minutes:d}m {secs:05.2f}s"
+    return f"{secs:.2f}s"
+
+
+def _sample_grasp_pose_with_z_offset(base_pose, pose_range):
+    sampled_pose = base_pose.clone()
+    sampled_pose[:, 2].uniform_(float(pose_range[0, 0]), float(pose_range[0, 1]))
+    sampled_pose[:, 2] += base_pose[:, 2]
+    return sampled_pose
+
+
+def run_multi_env_demo(env_num=env_num, timestep_control=0.01):
+    """
+    使用 FC 版本基础环境，直接并行跑 env_num 个环境，不保存状态池。
+    """
+    total_demo_start = time.perf_counter()
+    print(f"🚀 准备并行运行 {env_num} 个环境...")
+
+    my_env = PiBotEnv(
+        num_envs=env_num,
+        show_mode="no_show",
+        timestep_control=timestep_control,
+        config=config,
+    )
+    my_env.reset(if_vise_base_rdm=True)
+
+    target_arm_q = my_env.arm_qpos[:, 0:6].clone()
+    target_q = torch.cat([target_arm_q, my_env.arm_qpos[:, 6:7].clone()], dim=-1)
     target_x = my_env.xpose_left.clone()
-    global_step = 0
-    peak_ncon_max = 0
-    peak_nefc_max = 0
 
-    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, f_grp=0, if_ik=True):
-        nonlocal global_step, target_x, target_q, peak_ncon_max, peak_nefc_max # “不要在 sub_step_move 里面新建这四个局部变量，我要用的就是外面 grasp_stock_torch 函数里定义的那四个。我对它们做的任何修改（比如步数增加、状态更新），都要真实地反映到外层去。”
+    def sub_step_move(target_x_end, max_steps, gripper_val, use_touch_ctrl=False, f_grp=0, if_ik=True, stage_name=""):
+        nonlocal target_x, target_q, target_arm_q
 
-        # --- 初始化监测变量 ---
-        t_start = time.perf_counter()
-        done_mask = torch.zeros(num_envs, dtype=torch.bool, device=device)
+        done_mask = torch.zeros(env_num, dtype=torch.bool, device=device)
+        step_per_ik = int(config["step_per_ik"])
+        step_move_max = float(config["step_move_max"])
+
+        stage_start = time.perf_counter()
         steps_executed = 0
-        t0, t1, t2, t3 = 0, 0, 0, 0
-        # 🟢 新增：用于记录本阶段的绝对峰值
-        peak_ncon_this_stage = 0
-        peak_nefc_this_stage = 0
-
-        # --- 在 for 循环外初始化时间累计变量 ---
-        time_ik_total = 0.0
-        time_ctrl_total = 0.0
-        time_physics_total = 0.0
 
         for ii in range(max_steps):
-            t_step_start = time.perf_counter()  # 单步开始计时
-            if if_test_time:
-                torch.cuda.synchronize()  # 确保上一轮所有任务结清
-                t0 = time.perf_counter()
+            t_step_start = time.perf_counter()
 
-            # ================= 模块 1：插值规划与批量 IK =================
             if (ii % step_per_ik == 0 and if_ik) or ii == 0:
                 diff = target_x_end[:, 0:3] - target_x[:, 0:3]
                 dist = torch.norm(diff, dim=-1, keepdim=True)
                 step_dist = step_per_ik * step_move_max
                 can_move = (dist > step_dist).float()
                 new_pos = target_x[:, 0:3] + (diff / (dist + 1e-8)) * step_dist
-                target_x[:, 0:3] = can_move * new_pos + (1 - can_move) * target_x_end[:, 0:3]
+                target_x[:, 0:3] = can_move * new_pos + (1.0 - can_move) * target_x_end[:, 0:3]
                 target_x[:, 3:7] = target_x_end[:, 3:7]
 
                 target_arm_q = my_env.ikine_analytical_left_torch(target_x)
-                new_target_q = torch.cat([target_arm_q, torch.full((num_envs, 1), gripper_val, device=device)], dim=-1)
+                new_target_q = torch.cat(
+                    [
+                        target_arm_q,
+                        torch.full((env_num, 1), float(gripper_val), device=device),
+                    ],
+                    dim=-1,
+                )
                 target_q = torch.where(done_mask.unsqueeze(-1), target_q, new_target_q)
 
-            if if_test_time:
-                torch.cuda.synchronize()
-                t1 = time.perf_counter()
-
-            # ================= 模块 2：执行控制 (计算力矩) =================
             if use_touch_ctrl:
                 my_env.touch_ctrl(joints=target_q, de=0.06, fd=f_grp)
             else:
                 my_env.ctrl(joints=target_q)
 
-            if if_test_time:
-                torch.cuda.synchronize()
-                t2 = time.perf_counter()
-
-            # ================= 模块 3：物理仿真 (Warp/MuJoCo) =================
             my_env.physics_step()
-
-            if if_test_time:
-                torch.cuda.synchronize()
-                t3 = time.perf_counter()
-                cur_ncon, cur_nefc = my_env.monitor_memory_peaks()
-                peak_ncon_this_stage = max(peak_ncon_this_stage, cur_ncon)
-                peak_nefc_this_stage = max(peak_nefc_this_stage, cur_nefc)
-                peak_ncon_max = max(peak_ncon_max, cur_ncon)
-                peak_nefc_max = max(peak_nefc_max, cur_nefc)
-
-                # --- 累加耗时 ---
-                time_ik_total += (t1 - t0)
-                time_ctrl_total += (t2 - t1)
-                time_physics_total += (t3 - t2)
-                steps_executed += 1
-
-                if ii > 0 and ii % 200 == 0:
-                    print(f"[SubStep {ii}] 耗时占比检测 (近 50 步):")
-                    print(f"  -> IK与轨迹规划 : {time_ik_total:.4f}s")
-                    print(f"  -> 控制器计算   : {time_ctrl_total:.4f}s")
-                    print(f"  -> 物理引擎Step : {time_physics_total:.4f}s")
-
-                    step_fps = 50.0 / (time_ik_total + time_ctrl_total + time_physics_total)
-                    print(f"  => 真实 Step Hz : {step_fps:.1f} | Total FPS: {step_fps * num_envs:.1f}")
-                    print(
-                        f"[SubStep {ii}] 接触峰值 ncon: {peak_ncon_this_stage} | 约束峰值 njmax(nefc): {peak_nefc_this_stage}")
-                    print(
-                        f"[总] 接触峰值 ncon: {peak_ncon_max} | 约束峰值 njmax(nefc): {peak_nefc_max}\n")
-
-                    # 清零，重新计算下 50 步
-                    time_ik_total = 0.0
-                    time_ctrl_total = 0.0
-                    time_physics_total = 0.0
-
-            # 4. 记录数据 (仅记录 env 0 的状态以节省显存)
-            if if_plot:
-                if global_step < max_total_steps:
-                    # 提取环境 0 的当前状态
-                    # 注意: 使用切片或直接赋值时，PyTorch 会自动处理，但为了安全起见，
-                    # 如果你的环境张量带有梯度，最好加上 .detach()
-
-                    # 记录实际状态
-                    log_arm_q[global_step] = my_env.arm_qpos[0, 0:7].detach()
-                    log_arm_x[global_step] = my_env.xpose_left[0].detach()
-
-                    # 记录目标指令
-                    log_target_q[global_step] = target_q[0, 0:7].detach()
-                    log_target_x[global_step] = target_x[0].detach()
-
-                    # 记录力觉与力矩反馈
-                    log_touch_force[global_step] = my_env.left_touch_force[0].detach()
-                    log_xwrench[global_step] = my_env.xwrench_eef_left[0].detach()
-
-                    global_step += 1
-
-            # --- 单步帧率监测 ---
             steps_executed += 1
+
             t_step_end = time.perf_counter()
-            # step_fps: 每秒处理多少个 Step (频率)
-            step_fps = 1.0 / (t_step_end - t_step_start)
-            # 实际总吞吐量 (所有环境产生的总步数/秒)
-            total_throughput = step_fps * num_envs
+            step_fps = 1.0 / max(t_step_end - t_step_start, 1e-8)
+            total_fps = step_fps * env_num
+            if ii > 0 and ii % 100 == 0:
+                print(f"[SubStep {ii}] Step Hz: {step_fps:.1f} | Total FPS: {total_fps:.1f}")
 
-            if ii % 50 == 0:  # 降低输出频率，避免打印日志本身拖慢仿真
-                print(f"[SubStep {ii}] Step Hz: {step_fps:.1f} | Total FPS (all envs): {total_throughput:.1f}")
+        duration = time.perf_counter() - stage_start
+        avg_step_fps = steps_executed / max(duration, 1e-8)
+        avg_total_fps = avg_step_fps * env_num
+        print(
+            f"[Stage] {stage_name or 'unnamed'} finished in {duration:.2f}s | "
+            f"steps={steps_executed} | avg Hz={avg_step_fps:.2f} | Total FPS={avg_total_fps:.2f}"
+        )
 
-        # --- 阶段汇总监测 ---
-        t_end = time.perf_counter()
-        duration = t_end - t_start
-        avg_step_fps = steps_executed / duration
-        avg_throughput = (steps_executed * num_envs) / duration
+    print("1. Starting to move above stock...")
+    target_end = my_env.grasp_pose + torch.tensor([0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], device=device)
+    sub_step_move(target_end, 100, gripper_val=0.0, stage_name="approach_stock_front")
 
-        print("-" * 50)
-        print(f"Move Task Finished in {duration:.2f}s")
-        print(f"Total Steps: {steps_executed} | Envs: {num_envs}")
-        print(f"Average Step Rate: {avg_step_fps:.2f} Hz")
-        print(f"Total Throughput (FPS): {avg_throughput:.2f} frames/sec")
-        print("-" * 50)
+    sampled_grasp_pose = _sample_grasp_pose_with_z_offset(
+        my_env.grasp_pose.clone(),
+        config["stock_pose_init_range"],
+    )
+    target_end = sampled_grasp_pose + torch.tensor([0.08, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], device=device)
+    sub_step_move(target_end, 2000, gripper_val=0.0, stage_name="approach_sampled_stock")
 
-    # --- 执行任务阶段 ---
+    print("2. Reached above stock, starting to move to the side...")
+    target_end = sampled_grasp_pose.clone()
+    sub_step_move(target_end, 800, gripper_val=0.0, stage_name="move_to_stock_side")
 
-    # 1. 移动到毛料上方
-    target_end = my_env.grasp_pose + torch.tensor([0., 0., 0.08, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 1500, gripper_val=0.0)
+    print("3. Reached side of stock, starting to grasp...")
+    sub_step_move(target_end, 500, gripper_val=0.065, use_touch_ctrl=True, f_grp=5, if_ik=False, stage_name="soft_grasp")
+    sub_step_move(target_end, 500, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, if_ik=False, stage_name="firm_grasp")
 
-    print("Reached above stock, starting to move to the side...\n")
+    print("4. Grasped stock, starting to lift...")
+    target_end = my_env.xpose_left.clone() + torch.tensor([0.0, 0.0, 0.08, 0.0, 0.0, 0.0, 0.0], device=device)
+    sub_step_move(target_end, 500, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, stage_name="lift_stock")
 
-    # 2. 移动到毛料侧方 (接近)
-    target_end = my_env.grasp_pose.clone()
-    sub_step_move(target_end, 800, gripper_val=0.0)
+    print("5. Lifted stock, moving above insertion point...")
+    pos_noise = torch.zeros((env_num, 3), device=device)
+    pos_noise[:, 0].uniform_(pos_rdm_range[0, 0], pos_rdm_range[0, 1])
+    pos_noise[:, 1].uniform_(pos_rdm_range[1, 0], pos_rdm_range[1, 1])
+    pos_noise[:, 2].uniform_(pos_rdm_range[2, 0], pos_rdm_range[2, 1])
 
-    print("Reached side of stock, starting to grasp...\n")
+    new_pos = my_env.insert_pose[:, 0:3] + pos_noise
 
-    # 3. 夹取 (原地动作)
-    sub_step_move(target_end, 400, gripper_val=-1.5, use_touch_ctrl=True, f_grp=10, if_ik=False)
-    sub_step_move(target_end, 200, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45, if_ik=False)
+    cone_half_angle_split = pos_rdm_range[3, 0]
+    cone_half_angle_max = pos_rdm_range[3, 1]
+    sample_first_segment = torch.rand(env_num, device=device) < (1.0 / 3.0)
+    tilt_angle = torch.empty(env_num, device=device)
+    first_count = int(sample_first_segment.sum().item())
+    second_count = env_num - first_count
+    if first_count > 0:
+        tilt_angle[sample_first_segment] = torch.rand(first_count, device=device) * cone_half_angle_split
+    if second_count > 0:
+        tilt_angle[~sample_first_segment] = cone_half_angle_split + torch.rand(second_count, device=device) * (
+            cone_half_angle_max - cone_half_angle_split
+        )
+    azimuth = torch.empty(env_num, device=device).uniform_(0.0, 2 * math.pi)
 
-    print("Grasped stock, starting to lift...\n")
+    qw = torch.cos(tilt_angle / 2.0)
+    qx = torch.sin(tilt_angle / 2.0) * torch.cos(azimuth)
+    qy = torch.sin(tilt_angle / 2.0) * torch.sin(azimuth)
+    qz = torch.zeros_like(qw)
+    q_noise = torch.stack([qw, qx, qy, qz], dim=-1)
 
-    # 4. 拿起
-    target_end = my_env.xpose_left.clone() + torch.tensor([0., 0., 0.08, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 800, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    q_base = my_env.insert_pose[:, 3:7]
+    nw, nx, ny, nz = q_noise[:, 0], q_noise[:, 1], q_noise[:, 2], q_noise[:, 3]
+    bw, bx, by, bz = q_base[:, 0], q_base[:, 1], q_base[:, 2], q_base[:, 3]
 
-    print("Lifted stock, starting to move above insertion point...\n")
+    new_w = nw * bw - nx * bx - ny * by - nz * bz
+    new_x = nw * bx + nx * bw + ny * bz - nz * by
+    new_y = nw * by - nx * bz + ny * bw + nz * bx
+    new_z = nw * bz + nx * by - ny * bx + nz * bw
 
-    # 5. 移动到插入点上方
-    target_end = my_env.insert_pose + torch.tensor([0., 0., 0.1, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 1500, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    q_new = torch.stack([new_w, new_x, new_y, new_z], dim=-1)
+    q_new = q_new / torch.clamp(torch.norm(q_new, dim=-1, keepdim=True), min=1e-8)
 
-    print("Reached above insertion point, starting to move down to insert...\n")
+    target_end_noisy = torch.cat([new_pos, q_new], dim=-1)
+    pos_no_noise = my_env.insert_pose[:, 0:3] + torch.tensor([0.0, 0.0, 0.1], device=device)
+    target_end = torch.cat([pos_no_noise, q_new], dim=-1)
 
-    # 6. 移动到插入点
-    target_end = my_env.insert_pose.clone()
-    sub_step_move(target_end, 600, gripper_val=-1.5, use_touch_ctrl=True, f_grp=45)
+    target_end_up = target_end + torch.tensor([0.0, 0.0, 0.08, 0.0, 0.0, 0.0, 0.0], device=device)
+    sub_step_move(target_end_up, 3000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, stage_name="move_above_insert")
+    sub_step_move(target_end, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, stage_name="move_to_insert_axis")
+    sub_step_move(target_end_noisy, 1000, gripper_val=0.065, use_touch_ctrl=True, f_grp=45, stage_name="move_to_noisy_preinsert")
 
-    print("Reached insertion point, starting to release...\n")
+    pose_pos_err = torch.linalg.norm(my_env.xpose_left[:, 0:3] - target_end_noisy[:, 0:3], dim=-1)
+    grip_force = my_env.zk_controller.T_touch_filtered
+    print(
+        f"[Run Summary] pos_err_mean={pose_pos_err.mean().item():.4f} m | "
+        f"pos_err_max={pose_pos_err.max().item():.4f} m | "
+        f"grip_force_mean={grip_force.mean().item():.2f}"
+    )
 
-    # 7. 松手
-    sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
-
-    print("Released stock, starting to move up for retreat...\n")
-
-    # 8. 移动到上方 (回撤)
-    target_end = my_env.insert_pose + torch.tensor([0., 0., 0.1, 0., 0., 0., 0.], device=device)
-    sub_step_move(target_end, 600, gripper_val=0.0)
-
-    print("Task completed, starting to plot results...\n")
-
-    # --- 绘图部分 (取 env_0) ---
-    if if_plot:
-        plot_results(global_step, log_arm_q, log_arm_x, log_target_q, log_target_x, log_touch_force, log_xwrench)
-
-
-def plot_results(steps, arm_q, arm_x, tar_q, tar_x, touch, wrench):
-    # 将 Tensor 转回 CPU NumPy 进行绘图
-    idx = slice(0, steps)
-    t_q = tar_q[idx].cpu().numpy()
-    a_q = arm_q[idx].cpu().numpy()
-    t_x = tar_x[idx].cpu().numpy()
-    a_x = arm_x[idx].cpu().numpy()
-
-    # 绘图逻辑 (按你原始代码的 4 张图)
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8))
-
-    # 图 1: 位姿误差
-    for i in range(3): axes[0, 0].plot(t_x[:, i] - a_x[:, i], label=f'Dim {i}')
-    axes[0, 0].set_title("Pose Error (m)")
-    axes[0, 0].legend()
-
-    # 图 2: 关节角误差
-    for i in range(7): axes[0, 1].plot(t_q[:, i] - a_q[:, i], label=f'J {i}')
-    axes[0, 1].set_title("Joint Error (rad)")
-    axes[0, 1].legend()
-
-    # 图 3: 接触力
-    for i in range(2): axes[1, 0].plot(touch[idx].cpu().numpy()[:, i], label=f'Touch {i}')
-    axes[1, 0].set_title("Touch Force")
-    axes[1, 0].legend()
-
-    # 图 4: 世界系力矩/力
-    for i in range(6): axes[1, 1].plot(wrench[idx].cpu().numpy()[:, i], label=f'Wrench {i}')
-    axes[1, 1].set_title("World Wrench")
-    axes[1, 1].legend()
-
-    plt.tight_layout()
-    plt.show()
+    total_demo_duration = time.perf_counter() - total_demo_start
+    overall_step_budget = 100 + 2000 + 800 + 500 + 500 + 500 + 3000 + 1000 + 1000
+    avg_step_fps = overall_step_budget / max(total_demo_duration, 1e-8)
+    avg_total_fps = avg_step_fps * env_num
+    print(
+        f"[Timing] multi-env demo finished in {_format_duration(total_demo_duration)} | "
+        f"env_num={env_num} | avg Hz={avg_step_fps:.2f} | Total FPS={avg_total_fps:.2f}"
+    )
 
 
 if __name__ == "__main__":
-    # grasp_stock_torch(num_envs=2, show_mode="show", timestep_control=0.01)
-    grasp_stock_torch(num_envs=2048, show_mode="no_show", timestep_control=0.01)
+    run_multi_env_demo()

@@ -1,188 +1,92 @@
-from developsuit.envs.pibot_base_env.pibotenv_left import PiBotEnv
-import matplotlib.pyplot as plt
-import numpy as np
+import sys
 import time
+from pathlib import Path
+
+import numpy as np
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+RESULT_ROOT = PROJECT_ROOT / "result"
+
+from developsuit.envs.pibot_base_env.pibotenv_FC_HF import PiBotEnv
 
 
-show_mode="show"
-show_mode="no_show"
-if_plot = True
-if_plot = False
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left" / "state_pre_put_5cm.npz"
+target_load_path = env_load_path.with_name(env_load_path.stem + "_target.npz")
+
+config = {
+    "vise_base_pos_range": np.array(
+        [[-0.05, 0.05], [-0.05, 0.05], [-5 / 180 * np.pi, 5 / 180 * np.pi]],
+        dtype=np.float32,
+    ),
+    "stock_pose_init_range": np.array([[-0.005, 0.015]], dtype=np.float32),
+    "step_per_ik": 10,
+    "step_move_max": 0.0003,
+    "joint_step_max": np.deg2rad(0.05),
+    "vise_open_dis": 0.0055,
+    "wrench_noise_std": np.array([0.5, 0.5, 0.5, 0.1, 0.1, 0.1], dtype=np.float32),
+    "wrench_drift_range": np.array([0.5, 0.5, 0.5, 0.1, 0.1, 0.1], dtype=np.float32),
+}
 
 
-def grasp_stock():
-    # --- 配置参数 ---
-    step_per_ik = 10
-    step_move_max = 0.0003
-    arrive_threshold = 0.5e-4
+def run_basic_env_once(show_mode="no_show", timestep_control=0.01, hold_steps=1000):
+    env = PiBotEnv(show_mode=show_mode, timestep_control=timestep_control, config=config)
 
-    my_env.reset()
+    if env_load_path:
+        env.load_environment_state(env_load_path)
 
-    # 预分配 NumPy 存储空间 (比 List Append 更快更整洁)
-    max_total_steps = 12000
-    log_arm_q = np.zeros((max_total_steps, 7))
-    log_arm_x = np.zeros((max_total_steps, 7))
-    log_target_q = np.zeros((max_total_steps, 7))  # 7 维手臂 + 1 维夹爪
-    log_target_x = np.zeros((max_total_steps, 7))
-    log_touch_force = np.zeros((max_total_steps, 2))
-    log_xwrench = np.zeros((max_total_steps, 6))
+    env.reset(if_reset_data=True, if_vise_open_rdm=False, if_vise_base_rdm=False)
 
-    # 状态变量
-    target_x = my_env.xpose[0].copy().reshape([-1])
-    target_arm_q = my_env.arm_qpos[0:7].copy()
-    target_q = np.hstack((target_arm_q, np.array([0.])))
+    target_q = env.arm_qpos[0:7].copy()
+    target_x = env.xpose[0].copy()
+    if target_load_path.exists():
+        target_data = np.load(target_load_path)
+        if "target_q" in target_data:
+            target_q = np.asarray(target_data["target_q"], dtype=np.float64).reshape(-1)
+        if "target_x" in target_data:
+            target_x = np.asarray(target_data["target_x"], dtype=np.float64).reshape(-1)
 
-    i_step_all = 0
+    print("========== Basic FC dm_control Demo Start ==========")
+    print(f"Loaded state: {env_load_path}")
+    print(f"Loaded target: {target_load_path if target_load_path.exists() else 'None'}")
+    print(f"hold_steps={hold_steps}, timestep_control={timestep_control}")
+    print(f"target_q={np.array2string(target_q, precision=4)}")
+    print(f"target_x={np.array2string(target_x, precision=4)}")
 
-    # ==============================================================
-    # 核心内部函数：利用 nonlocal 共享外部变量，取代冗余循环
-    # ==============================================================
-    def sub_step_move(target_x_end, max_steps, gripper_val, use_ctrl_touch=False, f_grp=0, if_ik=True):
-        nonlocal i_step_all, target_x, target_q, target_arm_q
+    episode_start = time.perf_counter()
+    steps_executed = 0
 
-        t_start = time.perf_counter()
-        steps_executed = 0
+    for step in range(hold_steps):
+        t_step_start = time.perf_counter()
 
-        for ii in range(max_steps):
-            t_step_start = time.perf_counter()
-            # 2. 插值规划与 IK计算
-            if ii % step_per_ik == 0 and if_ik:
-                diff = target_x_end[0:3] - target_x[0:3]
-                dist = np.linalg.norm(diff)
-                step_dist = step_per_ik * step_move_max
+        env.ctrl_touch(joints=target_q, de=0.06, fd=45)
+        env.physics_step()
 
-                if dist > step_dist:
-                    new_pos = target_x[0:3] + (diff / (dist + 1e-8)) * step_dist
-                    target_x[0:3] = new_pos
-                    target_x[3:7] = target_x_end[3:7]
-                elif dist > arrive_threshold:
-                    target_x = target_x_end.copy()
+        steps_executed += 1
 
-                # 调用 NumPy 版解析 IK
-                target_arm_q = my_env.ikine_analytical_left(target_x)
+        t_step_end = time.perf_counter()
+        step_fps = 1.0 / max(t_step_end - t_step_start, 1e-8)
 
-            # 拼接目标关节角 (手臂 + 夹爪)
-            target_q = np.hstack((target_arm_q, np.array([gripper_val])))
+        if step % 50 == 0:
+            print(f"[Step {step}] Step Hz: {step_fps:.1f} | Total FPS: {step_fps:.1f}")
 
-            # 3. 执行控制与物理步进
-            if use_ctrl_touch:
-                my_env.ctrl_touch(joints=target_q, de=0.06, fd=f_grp)
-            else:
-                my_env.ctrl(joints=target_q)
+    total_duration = time.perf_counter() - episode_start
+    avg_step_fps = steps_executed / max(total_duration, 1e-8)
 
-            my_env.physics_step()
+    print("-" * 50)
+    print(f"Run Finished in {total_duration:.2f}s")
+    print(f"Total Steps: {steps_executed}")
+    print(f"Average Step Rate: {avg_step_fps:.2f} Hz")
+    print(f"Total Throughput (FPS): {avg_step_fps:.2f} frames/sec")
+    print(f"Final arm_q={np.array2string(env.arm_qpos[0:7], precision=4)}")
+    print(f"Final xpose={np.array2string(env.xpose[0], precision=4)}")
+    print(f"Final xwrench={np.array2string(env.xwrench_eef_left, precision=4)}")
+    print("-" * 50)
 
-            # 4. 记录数据
-            if i_step_all < max_total_steps:
-                log_arm_q[i_step_all] = my_env.arm_qpos[0:7].reshape([-1])
-                log_arm_x[i_step_all] = my_env.xpose[0].reshape([-1])
-                log_target_q[i_step_all] = target_q.reshape([-1])
-                log_target_x[i_step_all] = target_x.reshape([-1])
-                log_touch_force[i_step_all] = my_env.left_touch_force
-                log_xwrench[i_step_all] = my_env.xwrench_eef_left
-
-                i_step_all += 1
-
-            # --- 单步帧率监测 ---
-            steps_executed += 1
-            t_step_end = time.perf_counter()
-            step_fps = 1.0 / (t_step_end - t_step_start)
-
-            if ii > 0 and ii % 100 == 0:
-                print(f"[SubStep {ii}] Step Hz: {step_fps:.1f}")
-
-        # --- 阶段汇总 ---
-        duration = time.perf_counter() - t_start
-        avg_step_fps = steps_executed / duration if duration > 0 else 0
-        print("-" * 50)
-        print(f"Stage Finished in {duration:.2f}s | Steps: {steps_executed} | Avg Hz: {avg_step_fps:.2f}")
-        print("-" * 50)
-
-    # --- 执行任务阶段 (极其清爽的编排) ---
-
-    # 1. 移动到毛料上方
-    print("1. Starting to move above stock...")
-    target_end = my_env.grasp_pose + np.array([0., 0., 0.08, 0., 0., 0., 0.])
-    sub_step_move(target_end, 1500, gripper_val=0.0)
-
-    # 2. 移动到毛料侧方 (接近)
-    print("2. Reached above stock, starting to move to the side...")
-    target_end = my_env.grasp_pose.copy()
-    sub_step_move(target_end, 800, gripper_val=0.0)
-
-    # 3. 夹取 (原地动作)
-    print("3. Reached side of stock, starting to grasp...")
-    sub_step_move(target_end, 400, gripper_val=-1.5, use_ctrl_touch=True, f_grp=10, if_ik=False)
-    sub_step_move(target_end, 200, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45, if_ik=False)
-
-    # 4. 拿起
-    print("4. Grasped stock, starting to lift...")
-    target_end = my_env.xpose[0].reshape([-1]) + np.array([0., 0., 0.08, 0., 0., 0., 0.])
-    sub_step_move(target_end, 800, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
-
-    # 5. 移动到插入点上方
-    print("5. Lifted stock, moving above insertion point...")
-    target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-    sub_step_move(target_end, 1500, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
-
-    # 6. 移动到插入点
-    print("6. Reached above insertion point, moving down to insert...")
-    target_end = my_env.insert_pose.copy()
-    sub_step_move(target_end, 600, gripper_val=-1.5, use_ctrl_touch=True, f_grp=45)
-
-    # 7. 松手
-    print("7. Reached insertion point, starting to release...")
-    sub_step_move(target_end, 300, gripper_val=0.0, if_ik=False)
-
-    # 8. 移动到上方 (回撤)
-    print("8. Released stock, moving up for retreat...")
-    target_end = my_env.insert_pose + np.array([0., 0., 0.1, 0., 0., 0., 0.])
-    sub_step_move(target_end, 600, gripper_val=0.0)
-
-    print("\nTask completed, plotting results...")
-
-    # 切片取实际有效的数据进行绘图
-    if if_plot:
-        idx = slice(0, i_step_all)
-        plot_results(log_arm_q[idx], log_arm_x[idx], log_target_q[idx], log_target_x[idx],
-                     log_touch_force[idx], log_xwrench[idx])
-
-
-def plot_results(arm_q, arm_x, target_q, target_x, touch_force, xwrench):
-    # 因为输入已经是拼接好的 NumPy 数组，直接画图即可
-    print("Max Joint Error (deg):", np.max(target_q[-1, 0:7] - arm_q[-1, 0:7]) / np.pi * 180)
-
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8))
-
-    # 图 1: 位姿误差 (Pose Error)
-    for i in range(3):
-        axes[0, 0].plot(target_x[:, i] - arm_x[:, i], label=f'Dim {i}')
-    axes[0, 0].set_title("Pose Error (m)")
-    axes[0, 0].legend(frameon=False)
-
-    # 图 2: 关节角误差 (Joint Error)
-    for i in range(7):
-        axes[0, 1].plot(target_q[:, i] - arm_q[:, i], label=f'J {i}')
-    axes[0, 1].set_title("Joint Error (rad)")
-    axes[0, 1].legend(frameon=False)
-
-    # 图 3: 接触力 (Touch Force)
-    for i in range(2):
-        axes[1, 0].plot(touch_force[:, i], label=f'Touch {i}')
-    axes[1, 0].set_title("Touch Force")
-    axes[1, 0].legend(frameon=False)
-
-    # 图 4: 世界系力矩/力 (World Wrench)
-    for i in range(6):
-        axes[1, 1].plot(xwrench[:, i], label=f'Wrench {i}')
-    axes[1, 1].set_title("World Wrench")
-    axes[1, 1].legend(frameon=False)
-
-    plt.tight_layout()
-    plt.show()
+    return env
 
 
 if __name__ == "__main__":
-    # 初始化机械臂关节控制程序
-    my_env = PiBotEnv(show_mode=show_mode, timestep_control=0.01)
-    grasp_stock()
+    run_basic_env_once(show_mode="no_show", timestep_control=0.01)

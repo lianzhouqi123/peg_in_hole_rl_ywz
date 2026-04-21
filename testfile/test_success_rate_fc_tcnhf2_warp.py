@@ -38,18 +38,19 @@ from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2 import Env
 TOTAL_TEST_EPISODES = 2500  # 测试总轮数
 NUM_ENVS = 2500             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_fc" / "121"  # 记得改环境编号
+load_file_test = RESULT_ROOT / "warp_train_fc" / "128"  # 记得改环境编号
 # load_name = None
 load_name = "_best"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+run_mode = "test"
 
 config = {
     'num_envs': 2048,
 
     # 🌟 【架构升级】：替换原本的 obs_dim，显式定义 TCN 时序结构
-    'history_len': 5,          # 5 步历史视野 (50ms)
+    'history_len': 8,          # 5 步历史视野 (50ms)
     'kin_obs_dim': None,
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
@@ -59,7 +60,7 @@ config = {
     'hidden_dim': 256,
 
     'num_steps': 128, 
-    'step_max': 5000,
+    'step_max': 8000,
 
     'ppo_epoch': 5, 
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
@@ -90,11 +91,21 @@ config = {
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
     'obs_noise_range': 0.0015,  # 注入正负 2 毫米的最大视觉标定误差
-    'camera_jitter_pos': 0.0001,  # 每步都施加
+    'camera_jitter_pos': 5e-5,  # 每步都施加
     'obs_ori_noise_range': 0.01,
-    'camera_jitter_ori': 0.001,
+    'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
+
+    # 'controller_gain_mode': 'default',  # 'default' / 'randomize' / 'fixed'
+    # 'controller_gain_mode': 'randomize',
+    'controller_gain_mode': 'fixed',
+    'controller_gain_rand_enabled': run_mode == "train",  # 兼容旧配置；未显式指定 mode 时才会用到
+    'controller_kp_range': [4000.0, 6000.0],
+    'controller_damping_ratio_range': [0.32, 0.5],
+    'controller_gain_integral_scale': 0.0,
+    'controller_kp_fixed': 5000.0,  # 当 mode='fixed' 时生效
+    'controller_damping_ratio_fixed': 0.4,  # 当 mode='fixed' 时生效
 }
 
 def main():
