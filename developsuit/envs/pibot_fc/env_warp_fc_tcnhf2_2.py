@@ -891,7 +891,7 @@ class Env(PiBotEnv):
         # 当 XY 距离小于 2cm 时，说明已经在洞口边缘了，此时猛烈奖励姿态对齐！
         is_near_hole = (curr_dist_xy < 0.02).float()
         # 基础给 10 分，如果在洞口边缘，再暴增 30 分的权重，逼迫它旋转！
-        dynamic_ori_coef = 1200 + 2500 * is_near_hole
+        dynamic_ori_coef = 1300 + 2500 * is_near_hole
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
         # 盲搜阶段大幅放宽力惩罚，防止策略因为接触摩擦而学会“逃跑”。
@@ -905,7 +905,7 @@ class Env(PiBotEnv):
         is_deep_enough = err_z < 0.002 
         is_y_aligned = err_y < 0.003 
         is_x_in_slot = err_x < 0.003
-        is_ori_correct = ori_err < 0.03
+        is_ori_correct = ori_err < 0.025
 
         is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
         r_success = is_success.float() * 300.0
@@ -914,7 +914,7 @@ class Env(PiBotEnv):
         is_in_chamfer = (err_x < 0.015) & (err_y < 0.015)
         
         # 只要还没进入倒角，就一直鼓励靠近（无论高度是多少）
-        r_z_approach = 500 * (self.prev_err_z - err_z) * (~is_in_chamfer).float()
+        r_z_approach = 300 * (self.prev_err_z - err_z) * (~is_in_chamfer).float()
 
         # 进入倒角后，切换为按旧版 10ms TCN2 日志等比例放大的高敏感插入奖励
         r_depth_insert = 2500 * (self.prev_err_z - err_z) * is_in_chamfer.float()

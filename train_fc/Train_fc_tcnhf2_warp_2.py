@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "132"
+save_file = RESULT_ROOT / "warp_train_fc" / "134"
 # load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
 # load_name = "_best"
 load_file_train = None
@@ -63,8 +63,8 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_min': np.array([-0.02] * 6 + [50.0] * 6, dtype=np.float32),
-    'action_max': np.array([0.02] * 6 + [200.0] * 6, dtype=np.float32),
+    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 512,
@@ -83,7 +83,7 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 800,
+    'max_episodes': 1000,
     'save_freq': 1000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -100,7 +100,7 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.0015,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
+    'obs_noise_range': 0.002,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
     'camera_jitter_pos': 5e-5,  # 每步都施加
     'obs_ori_noise_range': 0.01,
     'camera_jitter_ori': 5e-4,
