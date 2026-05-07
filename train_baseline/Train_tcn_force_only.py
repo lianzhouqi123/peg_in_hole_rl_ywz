@@ -105,7 +105,7 @@ config = {
 
     'max_delay_steps': 1,
 
-    'controller_gain_rand_enabled': run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
+    'controller_gain_rand_enabled': False, #run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
     'controller_kp_range': [4000.0, 6000.0],  # 围绕默认 kp=6500 做保守扰动，避免初始状态过冲
     'controller_damping_ratio_range': [0.32, 0.5],  # 轻度扰动阻尼比，兼顾鲁棒性与稳定性
     'controller_gain_integral_scale': 0.0,  # reset 后增益变化时将旧积分项清零，避免第一拍冲击
