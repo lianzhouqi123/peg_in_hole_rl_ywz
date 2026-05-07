@@ -5,22 +5,12 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="883ef998-1227-4fbd-8b63-59e25e968670" name="更改" comment="ywz_liaohe">
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/_2026_4_11_12_18____.xml" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/_2026_4_12_17_32____.xml" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/_2026_4_12_17_45____.xml" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/_2026_4_12_22_48____.xml" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_11_12_18_取消提交了更改_[更改]/shelved.patch" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_17_32_取消提交了更改_[更改]/actor.pth" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_17_32_取消提交了更改_[更改]/critic.pth" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_17_32_取消提交了更改_[更改]/shelved.patch" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_17_45_取消提交了更改_[更改]/actor.pth" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_17_45_取消提交了更改_[更改]/critic.pth" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_17_45_取消提交了更改_[更改]/shelved.patch" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_22_48_取消提交了更改_[更改]/actor.pth" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_22_48_取消提交了更改_[更改]/critic.pth" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/shelf/在进行更新之前于_2026_4_12_22_48_取消提交了更改_[更改]/shelved.patch" beforeDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/train_baseline/Train_mlp_his_obs.py" beforeDir="false" afterPath="$PROJECT_DIR$/train_baseline/Train_mlp_his_obs.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/actor.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/actor.pth" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/actor_best.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/actor_best.pth" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/critic.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/critic.pth" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/critic_best.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/critic_best.pth" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/reward.csv" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/single_scale_tcn_k3_8/reward.csv" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -66,70 +56,48 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent">{
-  &quot;keyToString&quot;: {
-    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
-    &quot;Python.Train_env2_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_env3_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_env3_warp2.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_env4_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_env4_warp2.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_env4_warp_low_rdm.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_fc_tcnhf1_warp_2.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_fc_tcnhf2.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_fc_tcnhf2_warp_2.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_mlp_his_obs.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_tcn1_warp_1.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_tcn2_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_tcn3_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_tcn4_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_tcn_hf2_warp.executor&quot;: &quot;Run&quot;,
-    &quot;Python.Train_tcn_hf_noK1_warp2.executor&quot;: &quot;Run&quot;,
-    &quot;Python.demo_grasp_stock_FC_warp_save_env.executor&quot;: &quot;Run&quot;,
-    &quot;Python.demo_grasp_stock_left_warp.executor&quot;: &quot;Run&quot;,
-    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
-    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
-    &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
-    &quot;git-widget-placeholder&quot;: &quot;ywz__liaohe&quot;,
-    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
-    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
-    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
-    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
-    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
-    &quot;settings.editor.selected.configurable&quot;: &quot;preferences.sourceCode&quot;
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "Python.Train_env2_warp.executor": "Run",
+    "Python.Train_env3_warp.executor": "Run",
+    "Python.Train_env3_warp2.executor": "Run",
+    "Python.Train_env4_warp.executor": "Run",
+    "Python.Train_env4_warp2.executor": "Run",
+    "Python.Train_env4_warp_low_rdm.executor": "Run",
+    "Python.Train_fc_tcnhf1_warp_2.executor": "Run",
+    "Python.Train_fc_tcnhf2.executor": "Run",
+    "Python.Train_fc_tcnhf2_warp_2.executor": "Run",
+    "Python.Train_fc_tcnhf2_warp_3.executor": "Run",
+    "Python.Train_mlp_his_obs.executor": "Run",
+    "Python.Train_single_tcn.executor": "Run",
+    "Python.Train_tcn1_warp_1.executor": "Run",
+    "Python.Train_tcn2_warp.executor": "Run",
+    "Python.Train_tcn3_warp.executor": "Run",
+    "Python.Train_tcn4_warp.executor": "Run",
+    "Python.Train_tcn_hf2_warp.executor": "Run",
+    "Python.Train_tcn_hf_noK1_warp2.executor": "Run",
+    "Python.demo_grasp_stock_FC_warp_save_env.executor": "Run",
+    "Python.demo_grasp_stock_left_warp.executor": "Run",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
+    "codeWithMe.voiceChat.enabledByDefault": "false",
+    "git-widget-placeholder": "ywz__liaohe",
+    "node.js.detected.package.eslint": "true",
+    "node.js.detected.package.tslint": "true",
+    "node.js.selected.package.eslint": "(autodetect)",
+    "node.js.selected.package.tslint": "(autodetect)",
+    "nodejs_package_manager_path": "npm",
+    "settings.editor.selected.configurable": "preferences.sourceCode"
   }
-}</component>
+}]]></component>
   <component name="RecentsManager">
     <key name="MoveFile.RECENT_KEYS">
       <recent name="$PROJECT_DIR$/result/warp_train_fc/125" />
     </key>
   </component>
   <component name="RunManager" selected="Python.Train_mlp_his_obs">
-    <configuration name="Train_fc_tcnhf1_warp_2" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
-      <module name="peg_in_hole_rl_ywz" />
-      <option name="ENV_FILES" value="" />
-      <option name="INTERPRETER_OPTIONS" value="" />
-      <option name="PARENT_ENVS" value="true" />
-      <envs>
-        <env name="PYTHONUNBUFFERED" value="1" />
-      </envs>
-      <option name="SDK_HOME" value="" />
-      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/train_fc" />
-      <option name="IS_MODULE_SDK" value="true" />
-      <option name="ADD_CONTENT_ROOTS" value="true" />
-      <option name="ADD_SOURCE_ROOTS" value="true" />
-      <option name="DEBUG_JUST_MY_CODE" value="true" />
-      <option name="RUN_TOOL" value="" />
-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train_fc/Train_fc_tcnhf1_warp_2.py" />
-      <option name="PARAMETERS" value="" />
-      <option name="SHOW_COMMAND_LINE" value="false" />
-      <option name="EMULATE_TERMINAL" value="false" />
-      <option name="MODULE_MODE" value="false" />
-      <option name="REDIRECT_INPUT" value="false" />
-      <option name="INPUT_FILE" value="" />
-      <method v="2" />
-    </configuration>
     <configuration name="Train_fc_tcnhf2" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
       <module name="peg_in_hole_rl_ywz" />
       <option name="ENV_FILES" value="" />
@@ -178,6 +146,30 @@
       <option name="INPUT_FILE" value="" />
       <method v="2" />
     </configuration>
+    <configuration name="Train_fc_tcnhf2_warp_3" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+      <module name="peg_in_hole_rl_ywz" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <envs>
+        <env name="PYTHONUNBUFFERED" value="1" />
+      </envs>
+      <option name="SDK_HOME" value="" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/train_fc" />
+      <option name="IS_MODULE_SDK" value="true" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <option name="DEBUG_JUST_MY_CODE" value="false" />
+      <option name="RUN_TOOL" value="" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train_fc/Train_fc_tcnhf2_warp_3.py" />
+      <option name="PARAMETERS" value="" />
+      <option name="SHOW_COMMAND_LINE" value="false" />
+      <option name="EMULATE_TERMINAL" value="false" />
+      <option name="MODULE_MODE" value="false" />
+      <option name="REDIRECT_INPUT" value="false" />
+      <option name="INPUT_FILE" value="" />
+      <method v="2" />
+    </configuration>
     <configuration name="Train_mlp_his_obs" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
       <module name="peg_in_hole_rl_ywz" />
       <option name="ENV_FILES" value="" />
@@ -202,7 +194,7 @@
       <option name="INPUT_FILE" value="" />
       <method v="2" />
     </configuration>
-    <configuration name="demo_grasp_stock_FC_warp_save_env" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
+    <configuration name="Train_single_tcn" type="PythonConfigurationType" factoryName="Python" temporary="true" nameIsGenerated="true">
       <module name="peg_in_hole_rl_ywz" />
       <option name="ENV_FILES" value="" />
       <option name="INTERPRETER_OPTIONS" value="" />
@@ -211,13 +203,13 @@
         <env name="PYTHONUNBUFFERED" value="1" />
       </envs>
       <option name="SDK_HOME" value="" />
-      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/testfile" />
+      <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/train_baseline" />
       <option name="IS_MODULE_SDK" value="true" />
       <option name="ADD_CONTENT_ROOTS" value="true" />
       <option name="ADD_SOURCE_ROOTS" value="true" />
-      <option name="DEBUG_JUST_MY_CODE" value="true" />
+      <option name="DEBUG_JUST_MY_CODE" value="false" />
       <option name="RUN_TOOL" value="" />
-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/testfile/demo_grasp_stock_FC_warp_save_env.py" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/train_baseline/Train_single_tcn.py" />
       <option name="PARAMETERS" value="" />
       <option name="SHOW_COMMAND_LINE" value="false" />
       <option name="EMULATE_TERMINAL" value="false" />
@@ -229,10 +221,10 @@
     <recent_temporary>
       <list>
         <item itemvalue="Python.Train_mlp_his_obs" />
+        <item itemvalue="Python.Train_single_tcn" />
+        <item itemvalue="Python.Train_fc_tcnhf2_warp_3" />
         <item itemvalue="Python.Train_fc_tcnhf2_warp_2" />
         <item itemvalue="Python.Train_fc_tcnhf2" />
-        <item itemvalue="Python.demo_grasp_stock_FC_warp_save_env" />
-        <item itemvalue="Python.Train_fc_tcnhf1_warp_2" />
       </list>
     </recent_temporary>
   </component>
@@ -403,7 +395,15 @@
       <option name="project" value="LOCAL" />
       <updated>1776044006973</updated>
     </task>
-    <option name="localTasksCounter" value="20" />
+    <task id="LOCAL-00020" summary="ywz_liaohe">
+      <option name="closed" value="true" />
+      <created>1778070255343</created>
+      <option name="number" value="00020" />
+      <option name="presentableId" value="LOCAL-00020" />
+      <option name="project" value="LOCAL" />
+      <updated>1778070255343</updated>
+    </task>
+    <option name="localTasksCounter" value="21" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
