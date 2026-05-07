@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "128"
+save_file = RESULT_ROOT / "warp_train_fc" / "141"
 load_file_train = None
 load_name = None
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
@@ -82,7 +82,7 @@ config = {
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
     'max_episodes': 800,
-    'save_freq': 300,
+    'save_freq': 1000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
     
@@ -105,7 +105,7 @@ config = {
 
     'max_delay_steps': 1,
 
-    'controller_gain_rand_enabled': run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
+    'controller_gain_rand_enabled': False, #run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
     'controller_kp_range': [4000.0, 6000.0],  # 围绕默认 kp=6500 做保守扰动，避免初始状态过冲
     'controller_damping_ratio_range': [0.32, 0.5],  # 轻度扰动阻尼比，兼顾鲁棒性与稳定性
     'controller_gain_integral_scale': 0.0,  # reset 后增益变化时将旧积分项清零，避免第一拍冲击
