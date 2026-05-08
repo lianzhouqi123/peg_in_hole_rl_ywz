@@ -31,10 +31,10 @@ from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2_3 import Env
 
 
 # 修改这个变量来选择测试主方法或某个 baseline。
-TEST_METHOD = "main_ms_tcn"
+# TEST_METHOD = "main_ms_tcn"
 # TEST_METHOD = "mlp_single_frame"
 # TEST_METHOD = "mlp_his_obs"
-# TEST_METHOD = "force_tcn_kin_his"
+TEST_METHOD = "force_tcn_kin_his"
 # TEST_METHOD = "single_scale_tcn"
 
 METHODS = {
@@ -44,7 +44,7 @@ METHODS = {
         "network_kind": "tcn",
         "obs_mode": "seq",
         "history_len": 8,
-        "load_dir": RESULT_ROOT / "warp_train_fc" / "128",
+        "load_dir": RESULT_ROOT / "warp_train_fc" / "141",
         "load_name": "_best",
     },
     "mlp_single_frame": {
@@ -62,7 +62,7 @@ METHODS = {
         "network_kind": "mlp_flat",
         "obs_mode": "flat",
         "history_len": 8,
-        "load_dir": RESULT_ROOT / "warp_train_baseline" / "mlp_his_obs_8",
+        "load_dir": RESULT_ROOT / "warp_train_baseline" / "mlp_his_obs_1",
         "load_name": "_best",
     },
     "force_tcn_kin_his": {
@@ -86,8 +86,8 @@ METHODS = {
 }
 
 
-TOTAL_TEST_EPISODES = 10000
-NUM_ENVS = 2500
+TOTAL_TEST_EPISODES = 2000
+NUM_ENVS = 2000
 DETERMINISTIC_TEST = True
 
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
