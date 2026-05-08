@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_baseline" / "single_scale_tcn_k3_8"
+save_file = RESULT_ROOT / "warp_train_baseline" / "single_scale_tcn_k3_2"
 load_file_train = None
 load_name = None
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
