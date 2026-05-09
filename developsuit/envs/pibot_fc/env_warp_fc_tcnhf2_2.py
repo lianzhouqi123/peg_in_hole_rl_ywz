@@ -758,7 +758,7 @@ class Env(PiBotEnv):
 
         current_pos_err = torch.norm(self.grasp_pose[:, 0:3] - self.insert_pose[:, 0:3], dim=-1)
         is_nan_mask = torch.isnan(current_pos_err)
-        runaway_mask = current_pos_err > 0.15
+        runaway_mask = current_pos_err > 0.4
         
         # 使用累积的 fail mask 作为死亡判据
         fail_mask = accumulated_ik_fail | accumulated_drop_fail | runaway_mask | is_nan_mask
@@ -876,14 +876,36 @@ class Env(PiBotEnv):
         # 3. 接触力惩罚
         # ==========================================
         force_norm = torch.abs(self.vise_touch)
-        force_eef_norm = torch.norm(self.xwrench_clean, dim=-1)
+        force_vec_vise = self._rotate_vec_to_local(rot_align, self.xwrench_clean[:, 0:3])
+        force_xy_norm = torch.norm(force_vec_vise[:, 0:2], dim=-1)
+        force_z_abs = torch.abs(force_vec_vise[:, 2])
+        force_eef_norm = torch.norm(force_vec_vise, dim=-1)
 
         # 只对 XY 平面距离给位置引力，让策略先学会平面找孔，再由深度奖励处理 Z 轴插入。
-        r_xy_progress = 1000 * (prev_dist_xy - curr_dist_xy)
+        r_xy_progress = 2000 * (prev_dist_xy - curr_dist_xy)
 
-        # 动态接触力阈值 (越靠近洞口，允许的摩擦力越大)
-        dynamic_force_threshold = 15.0 + 30.0 * torch.clamp(1.0 - (curr_dist_xy / 0.05), min=0.0, max=1.0)
-        raw_force_penalty = -0.05 * torch.clamp(force_eef_norm - dynamic_force_threshold, min=0.0)
+        # 动态接触力阈值分方向计算：横向蹭边和轴向插入力分别过阈值后再惩罚。
+        force_penalty_z_coef = 0.05
+        force_penalty_xy_coef = 0.08
+        force_penalty_z_threshold_base = 10.0
+        force_penalty_z_threshold_near_gain = 10.0
+        force_penalty_xy_threshold_base = 5.0
+        force_penalty_xy_threshold_near_gain = 10.0
+        force_threshold_progress = torch.clamp(1.0 - (curr_dist_xy / 0.05), min=0.0, max=1.0)
+        force_xy_threshold = (
+            force_penalty_xy_threshold_base
+            + force_penalty_xy_threshold_near_gain * force_threshold_progress
+        )
+        force_z_threshold = (
+            force_penalty_z_threshold_base
+            + force_penalty_z_threshold_near_gain * force_threshold_progress
+        )
+        force_xy_excess = torch.clamp(force_xy_norm - force_xy_threshold, min=0.0)
+        force_z_excess = torch.clamp(force_z_abs - force_z_threshold, min=0.0)
+        raw_force_penalty = -(
+            force_penalty_xy_coef * force_xy_excess
+            + force_penalty_z_coef * force_z_excess
+        )
 
         # ==========================================
         # 修改 2：动态姿态奖励 (靠得越近，姿态越值钱)
@@ -891,7 +913,7 @@ class Env(PiBotEnv):
         # 当 XY 距离小于 2cm 时，说明已经在洞口边缘了，此时猛烈奖励姿态对齐！
         is_near_hole = (curr_dist_xy < 0.02).float()
         # 基础给 10 分，如果在洞口边缘，再暴增 30 分的权重，逼迫它旋转！
-        dynamic_ori_coef = 1300 + 2500 * is_near_hole
+        dynamic_ori_coef = 1500 + 3000 * is_near_hole
         r_ori_progress = dynamic_ori_coef * (self.prev_ori_err - ori_err)
 
         # 盲搜阶段大幅放宽力惩罚，防止策略因为接触摩擦而学会“逃跑”。
@@ -905,7 +927,7 @@ class Env(PiBotEnv):
         is_deep_enough = err_z < 0.002 
         is_y_aligned = err_y < 0.003 
         is_x_in_slot = err_x < 0.003
-        is_ori_correct = ori_err < 0.025
+        is_ori_correct = ori_err < 0.01
 
         is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
         r_success = is_success.float() * 300.0
@@ -914,10 +936,10 @@ class Env(PiBotEnv):
         is_in_chamfer = (err_x < 0.015) & (err_y < 0.015)
         
         # 只要还没进入倒角，就一直鼓励靠近（无论高度是多少）
-        r_z_approach = 300 * (self.prev_err_z - err_z) * (~is_in_chamfer).float()
+        r_z_approach = 1000 * (self.prev_err_z - err_z) * (~is_in_chamfer).float()
 
         # 进入倒角后，切换为按旧版 10ms TCN2 日志等比例放大的高敏感插入奖励
-        r_depth_insert = 2500 * (self.prev_err_z - err_z) * is_in_chamfer.float()
+        r_depth_insert = 5000 * (self.prev_err_z - err_z) * is_in_chamfer.float()
 
         r_depth_progress = r_z_approach + r_depth_insert
 
@@ -952,6 +974,12 @@ class Env(PiBotEnv):
             'dist_xy': curr_dist_xy,
             'ori_err': ori_err,
             'force_norm': force_norm,
+            'force_xy_norm': force_xy_norm,
+            'force_z_abs': force_z_abs,
+            'force_xy_threshold': force_xy_threshold,
+            'force_z_threshold': force_z_threshold,
+            'force_xy_excess': force_xy_excess,
+            'force_z_excess': force_z_excess,
             'penalty_scale': penalty_scale,
             'reward_progress_scale': self.reward_progress_scale_tensor,
             'r_z_approach': r_z_approach,

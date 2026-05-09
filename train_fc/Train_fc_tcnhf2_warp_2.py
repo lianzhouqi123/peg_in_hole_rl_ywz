@@ -40,12 +40,12 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "134"
+save_file = RESULT_ROOT / "warp_train_fc" / "131"
 # load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
 # load_name = "_best"
 load_file_train = None
 load_name = None
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide2_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "no_show"  # 强烈建议并行训练时关闭渲染以获取极限速度
 
@@ -63,12 +63,12 @@ config = {
     'force_obs_dim': None,
     'single_obs_dim': None,      # 单帧维度 (12维运动学直通 + 6维力觉TCN)
     'action_dim': None,
-    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
-    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
+    'action_min': np.array([-0.03] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.03] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 512,
-    'step_max': 4096,
+    'step_max': 1024,
 
     'ppo_epoch': 5, 
     'mini_batch_size': 2 ** 17,  # 2048*512 下仍保持 8 个 batch，提升长时序稳定性
@@ -83,7 +83,7 @@ config = {
     'target_kl': 0.04,
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
-    'max_episodes': 1000,
+    'max_episodes': 400,
     'save_freq': 1000,
     'save_dir': save_file,
     'env_load_path': env_load_path,
@@ -100,14 +100,14 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.002,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
+    'obs_noise_range': 0.003,  # 0.01 小动作下先把观测噪声收窄，避免信噪比过低
     'camera_jitter_pos': 5e-5,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.02,
     'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
 
-    'controller_gain_rand_enabled': run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
+    'controller_gain_rand_enabled': False, #run_mode == "train",  # 训练时随机化底层关节控制器 kp / damping_ratio
     'controller_kp_range': [5000.0, 6000.0],  # 围绕默认 kp=6500 做保守扰动，避免初始状态过冲
     'controller_damping_ratio_range': [0.32, 0.4],  # 轻度扰动阻尼比，兼顾鲁棒性与稳定性
     'controller_gain_integral_scale': 0.0,  # reset 后增益变化时将旧积分项清零，避免第一拍冲击
