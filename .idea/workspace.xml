@@ -6,11 +6,7 @@
   <component name="ChangeListManager">
     <list default="true" id="883ef998-1227-4fbd-8b63-59e25e968670" name="更改" comment="ywz_liaohe">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/actor.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/actor.pth" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/actor_best.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/actor_best.pth" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/critic.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/critic.pth" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/critic_best.pth" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/critic_best.pth" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/reward.csv" beforeDir="false" afterPath="$PROJECT_DIR$/result/warp_train_baseline/mlp_his_obs_1/reward.csv" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/train_baseline/Train_mlp_his_obs.py" beforeDir="false" afterPath="$PROJECT_DIR$/train_baseline/Train_mlp_his_obs.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -411,7 +407,15 @@
       <option name="project" value="LOCAL" />
       <updated>1778147641537</updated>
     </task>
-    <option name="localTasksCounter" value="22" />
+    <task id="LOCAL-00022" summary="ywz_liaohe">
+      <option name="closed" value="true" />
+      <created>1778205609585</created>
+      <option name="number" value="00022" />
+      <option name="presentableId" value="LOCAL-00022" />
+      <option name="project" value="LOCAL" />
+      <updated>1778205609585</updated>
+    </task>
+    <option name="localTasksCounter" value="23" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">

@@ -62,8 +62,8 @@ config = {
     'single_obs_dim': None,
     'obs_dim': None,
     'action_dim': None,
-    'action_min': np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
-    'action_max': np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
+    'action_min': np.array([-0.03] * 6 + [50.0] * 6, dtype=np.float32),
+    'action_max': np.array([0.03] * 6 + [200.0] * 6, dtype=np.float32),
     'hidden_dim': 256,
 
     'num_steps': 512,
