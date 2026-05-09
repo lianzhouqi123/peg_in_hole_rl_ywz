@@ -13,3 +13,8 @@
 残差强化学习
 101 训练150回合 79.1%
 102 训练300回合 78.3%
+
+
+141 ms-tcn论文训练，去掉了128的controller_gain_rand_enabled
+142 baseline效果不明显。于是提高action max至0.03,'obs_noise_range': 0.003
+
