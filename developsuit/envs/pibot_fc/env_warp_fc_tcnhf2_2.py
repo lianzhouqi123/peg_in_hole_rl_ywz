@@ -885,12 +885,12 @@ class Env(PiBotEnv):
         r_xy_progress = 2000 * (prev_dist_xy - curr_dist_xy)
 
         # 动态接触力阈值分方向计算：横向蹭边和轴向插入力分别过阈值后再惩罚。
-        force_penalty_z_coef = 0.05
-        force_penalty_xy_coef = 0.08
+        force_penalty_z_coef = 0.08
+        force_penalty_xy_coef = 0.15
         force_penalty_z_threshold_base = 10.0
         force_penalty_z_threshold_near_gain = 10.0
         force_penalty_xy_threshold_base = 5.0
-        force_penalty_xy_threshold_near_gain = 10.0
+        force_penalty_xy_threshold_near_gain = 5.0
         force_threshold_progress = torch.clamp(1.0 - (curr_dist_xy / 0.05), min=0.0, max=1.0)
         force_xy_threshold = (
             force_penalty_xy_threshold_base
@@ -927,7 +927,7 @@ class Env(PiBotEnv):
         is_deep_enough = err_z < 0.002 
         is_y_aligned = err_y < 0.003 
         is_x_in_slot = err_x < 0.003
-        is_ori_correct = ori_err < 0.01
+        is_ori_correct = ori_err < 0.1
 
         is_success = is_deep_enough & is_y_aligned & is_x_in_slot & is_ori_correct
         r_success = is_success.float() * 300.0

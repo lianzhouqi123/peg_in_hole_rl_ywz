@@ -45,7 +45,7 @@ load_file_test = RESULT_ROOT / "warp_train_fc" / "131"
 # load_name = None
 load_name = "_best"
 # load_name = "_120"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide2_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -77,7 +77,7 @@ config = {
     'hidden_dim': 256,
 
     'num_steps': 1000, 
-    'step_max': 2000,
+    'step_max': 1500,
 
     'ppo_epoch': 5, 
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次

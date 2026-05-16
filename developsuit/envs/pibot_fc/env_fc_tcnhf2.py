@@ -27,7 +27,6 @@ class CartesianAdmittanceController:
     def forward(self, x_d, F_ext, x_d_dot=None, x_d_ddot=None):
         x_d = np.asarray(x_d, dtype=np.float32).reshape(-1)
         F_ext = np.asarray(F_ext, dtype=np.float32).reshape(-1)
-        print(f"F_ext:{F_ext}")
         x_d_dot = np.zeros(6, dtype=np.float32) if x_d_dot is None else np.asarray(x_d_dot, dtype=np.float32).reshape(-1)
         x_d_ddot = np.zeros(6, dtype=np.float32) if x_d_ddot is None else np.asarray(x_d_ddot, dtype=np.float32).reshape(-1)
 
