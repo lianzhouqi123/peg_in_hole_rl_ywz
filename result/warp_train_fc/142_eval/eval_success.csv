@@ -1,0 +1,5 @@
+episode,avg_success_rate,avg_success_rate_percent,success_rate,successes,total_episodes,ik_fail,drop_fail,runaway_fail,timeout_fail,other_fail,time_sec
+2,0.003,0.3,0.003,3,1000,0,0,0,997,0,33.66214179992676
+3,0.006,0.6,0.006,6,1000,0,0,0,994,0,22.52536678314209
+2,0.0,0.0,0.0,0,1000,0,0,3,997,0,20.802537202835083
+3,0.0,0.0,0.0,0,1000,0,0,0,999,1,20.87598156929016

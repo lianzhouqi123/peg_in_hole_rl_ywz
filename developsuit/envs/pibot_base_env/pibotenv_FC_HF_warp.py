@@ -389,7 +389,7 @@ class PiBotEnv:
             # self.vise_open_dis = torch.where(env_mask, rand_vise, self.vise_open_dis)
             raise ValueError("没有维护，请再仔细规划")
         else:
-            self.vise_open_dis = torch.where(env_mask, 0.0055, self.vise_open_dis)
+            self.vise_open_dis = torch.where(env_mask, self.vise_open_dis_value, self.vise_open_dis)
 
         if if_vise_base_rdm:
             rand_base = torch.zeros((self.num_envs, 3), dtype=torch.float32, device=device)

@@ -41,7 +41,7 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "131"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "142"
 # load_name = None
 load_name = "_best"
 # load_name = "_120"
