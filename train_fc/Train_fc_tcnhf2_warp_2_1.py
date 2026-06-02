@@ -40,7 +40,7 @@ run_mode = "train"
 # run_mode = "test"
 
 # 路径设置
-save_file = RESULT_ROOT / "warp_train_fc" / "131"
+save_file = RESULT_ROOT / "warp_train_fc" / "132"
 # load_file_train = RESULT_ROOT / "warp_train_fc" / "125"
 # load_name = "_best"
 load_file_train = None
