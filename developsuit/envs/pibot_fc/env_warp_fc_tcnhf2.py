@@ -673,7 +673,7 @@ class Env(PiBotEnv):
         self.action_history[:, 0] = action 
 
         delayed_action = self.action_history[self.ik_batch_idx, self.delay_steps]
-        dxd_target = 0.2 * delayed_action[:, 0:6]
+        dxd_target = delayed_action[:, 0:6]
         k_target = delayed_action[:, 6:12]
 
         # 2. 计算插值步长 (从上一帧到当前目标的差值切分)

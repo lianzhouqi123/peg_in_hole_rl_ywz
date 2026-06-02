@@ -41,11 +41,11 @@ run_mode = "test"
 
 # 路径设置
 # load_file_test = RESULT_ROOT / "warp_train_tcn" / "1002"
-load_file_test = RESULT_ROOT / "warp_train_fc" / "131"
+load_file_test = RESULT_ROOT / "warp_train_fc" / "142"
 # load_name = None
 load_name = "_best"
 # load_name = "_120"
-env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide2_1e5.pt"
+env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
 
 show_mode = "show"
 # show_mode = "no_show"
@@ -77,7 +77,7 @@ config = {
     'hidden_dim': 256,
 
     'num_steps': 1000, 
-    'step_max': 2000,
+    'step_max': 1500,
 
     'ppo_epoch': 5, 
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
@@ -106,9 +106,9 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.0015,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 5e-5,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.02,
     'camera_jitter_ori': 5e-4,
 
     'wrench_noise_std': np.array([0.5, 0.5, 0.5, 0.2, 0.2, 0.2]),

@@ -35,10 +35,10 @@ from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2 import Env
 # ==========================================
 # 【极速测试秘籍】：将测试总数和并行环境数设为一样！
 # 这样所有测试会同时在 GPU 上跑，几秒钟就能拿到 2048 局的严谨统计结果。
-TOTAL_TEST_EPISODES = 2500  # 测试总轮数
-NUM_ENVS = 2500             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
+TOTAL_TEST_EPISODES = 500  # 测试总轮数
+NUM_ENVS = 500             # 并行环境数 (如果显存不够，可以调小，脚本会自动循环补齐)
 
-load_file_test = RESULT_ROOT / "warp_train_fc" / "128"  # 记得改环境编号
+load_file_test = RESULT_ROOT / "warp_train_fc" / "142"  # 记得改环境编号
 # load_name = None
 load_name = "_best"
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_1e5.pt"
@@ -60,7 +60,7 @@ config = {
     'hidden_dim': 256,
 
     'num_steps': 128, 
-    'step_max': 8000,
+    'step_max': 2000,
 
     'ppo_epoch': 5, 
     'mini_batch_size': 32768,  # 8 个 batch，共更新 24 次
@@ -81,7 +81,7 @@ config = {
     'sensor_alpha': 0.11,
     'ctrl_alpha': 0.12,
     'admittance_dt': 0.01,
-    'rl_dt': 0.01,
+    'rl_dt': 0.03,
 
     'if_vise_open_rdm': False,
     "vise_open_dis": 0.0055,
@@ -90,16 +90,16 @@ config = {
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0, # 初始化时，添加的速度噪音
 
-    'obs_noise_range': 0.0015,  # 注入正负 2 毫米的最大视觉标定误差
+    'obs_noise_range': 0.003,  # 注入正负 2 毫米的最大视觉标定误差
     'camera_jitter_pos': 5e-5,  # 每步都施加
-    'obs_ori_noise_range': 0.01,
+    'obs_ori_noise_range': 0.02,
     'camera_jitter_ori': 5e-4,
 
     'max_delay_steps': 1,
 
     # 'controller_gain_mode': 'default',  # 'default' / 'randomize' / 'fixed'
     # 'controller_gain_mode': 'randomize',
-    'controller_gain_mode': 'fixed',
+    'controller_gain_mode': 'default',
     'controller_gain_rand_enabled': run_mode == "train",  # 兼容旧配置；未显式指定 mode 时才会用到
     'controller_kp_range': [4000.0, 6000.0],
     'controller_damping_ratio_range': [0.32, 0.5],

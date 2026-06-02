@@ -34,8 +34,8 @@ from developsuit.envs.pibot_fc.env_warp_fc_tcnhf2_3 import Env
 # TEST_METHOD = "main_ms_tcn"
 # TEST_METHOD = "mlp_single_frame"
 # TEST_METHOD = "mlp_his_obs"
-TEST_METHOD = "force_tcn_kin_his"
-# TEST_METHOD = "single_scale_tcn"
+# TEST_METHOD = "force_tcn_kin_his"
+TEST_METHOD = "single_scale_tcn"
 
 METHODS = {
     "main_ms_tcn": {
@@ -44,7 +44,7 @@ METHODS = {
         "network_kind": "tcn",
         "obs_mode": "seq",
         "history_len": 8,
-        "load_dir": RESULT_ROOT / "warp_train_fc" / "141",
+        "load_dir": RESULT_ROOT / "warp_train_fc" / "142",
         "load_name": "_best",
     },
     "mlp_single_frame": {
@@ -53,7 +53,7 @@ METHODS = {
         "network_kind": "mlp_single",
         "obs_mode": "last_frame",
         "history_len": 1,
-        "load_dir": RESULT_ROOT / "warp_train_baseline" / "mlp_single_frame_1",
+        "load_dir": RESULT_ROOT / "warp_train_baseline" / "mlp_single_frame_3",
         "load_name": "_best",
     },
     "mlp_his_obs": {
@@ -62,7 +62,7 @@ METHODS = {
         "network_kind": "mlp_flat",
         "obs_mode": "flat",
         "history_len": 8,
-        "load_dir": RESULT_ROOT / "warp_train_baseline" / "mlp_his_obs_1",
+        "load_dir": RESULT_ROOT / "warp_train_baseline" / "mlp_his_obs_2",
         "load_name": "_best",
     },
     "force_tcn_kin_his": {
@@ -71,7 +71,7 @@ METHODS = {
         "network_kind": "tcn",
         "obs_mode": "seq",
         "history_len": 8,
-        "load_dir": RESULT_ROOT / "warp_train_baseline" / "tcn_force_only_1",
+        "load_dir": RESULT_ROOT / "warp_train_baseline" / "tcn_force_only_2",
         "load_name": "_best",
     },
     "single_scale_tcn": {
@@ -80,14 +80,14 @@ METHODS = {
         "network_kind": "tcn",
         "obs_mode": "seq",
         "history_len": 8,
-        "load_dir": RESULT_ROOT / "warp_train_baseline" / "single_scale_tcn_k3_8",
+        "load_dir": RESULT_ROOT / "warp_train_baseline" / "single_scale_tcn_k3_2",
         "load_name": "_best",
     },
 }
 
 
-TOTAL_TEST_EPISODES = 2000
-NUM_ENVS = 2000
+TOTAL_TEST_EPISODES = 10000
+NUM_ENVS = 2500
 DETERMINISTIC_TEST = True
 
 env_load_path = RESULT_ROOT / "demo_grasp_stock_left_warp" / "state_pre_put_warp_FC_wrench_bias_wide_1e5.pt"
@@ -103,11 +103,11 @@ config = {
     "single_obs_dim": None,
     "obs_dim": None,
     "action_dim": None,
-    "action_min": np.array([-0.01] * 6 + [50.0] * 6, dtype=np.float32),
-    "action_max": np.array([0.01] * 6 + [200.0] * 6, dtype=np.float32),
+    "action_min": np.array([-0.03] * 6 + [50.0] * 6, dtype=np.float32),
+    "action_max": np.array([0.03] * 6 + [200.0] * 6, dtype=np.float32),
     "hidden_dim": 256,
     "num_steps": 128,
-    "step_max": 8000,
+    "step_max": 1500,
     "ppo_epoch": 5,
     "mini_batch_size": 32768,
     "actor_lr": 3e-5,
@@ -130,9 +130,9 @@ config = {
     "vise_base_pos_range": np.array([[-0.01, 0.01], [-0.01, 0.01], [-5 / 180 * np.pi, 5 / 180 * np.pi]]),
     "noise_v_linear": 0.0,
     "noise_v_angular": 0.0,
-    "obs_noise_range": 0.0015,
+    "obs_noise_range": 0.008,
     "camera_jitter_pos": 5e-5,
-    "obs_ori_noise_range": 0.01,
+    "obs_ori_noise_range": 0.04,
     "camera_jitter_ori": 5e-4,
     "max_delay_steps": 1,
     "controller_gain_rand_enabled": run_mode == "train",
@@ -221,6 +221,7 @@ def build_networks(method_cfg, action_scale, action_bias):
 
 def summarize_episode_forces(episode_force_records):
     forces = np.asarray([record["max_contact_force"] for record in episode_force_records], dtype=np.float64)
+    forces = forces[np.isfinite(forces)]
     if forces.size == 0:
         return {
             "force_mean": np.nan,
@@ -435,7 +436,10 @@ def main():
             contact_force_norm = torch.linalg.vector_norm(env.xwrench_clean[:, :3], dim=-1)
             episode_max_force = torch.where(
                 active_mask,
-                torch.maximum(episode_max_force, contact_force_norm),
+                torch.maximum(
+                    episode_max_force,
+                    torch.nan_to_num(contact_force_norm, nan=0.0, posinf=0.0, neginf=0.0),
+                ),
                 episode_max_force,
             )
 
