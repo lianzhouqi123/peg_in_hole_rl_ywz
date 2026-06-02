@@ -223,7 +223,7 @@ def run_ppo_training(env, ppo, buffer, config):
     if_vise_base_rdm = config.get('if_vise_base_rdm')
     eval_enabled = config.get("eval_enabled", False)
     eval_freq = max(1, int(config.get("eval_freq", 20)))
-    eval_start_episode = max(1, int(config.get("eval_start_episode", eval_freq)))
+    eval_start_episode = max(0, int(config.get("eval_start_episode", eval_freq)))
     eval_episodes = int(config.get("eval_episodes", 512))
     eval_min_success_rate = float(config.get("eval_min_success_rate", 0.0))
 
@@ -261,6 +261,47 @@ def run_ppo_training(env, ppo, buffer, config):
     best_eval_success_rate = -1.0
     success_rate_history = []
     reset_counts_history = []
+
+    if eval_enabled and eval_env is not None and eval_start_episode == 0:
+        eval_start = time.time()
+        eval_success_rate, eval_successes, eval_fail_reasons = evaluate_policy_on_warp_env(
+            eval_env=eval_env,
+            eval_config=eval_config,
+            ppo=ppo,
+            config=config,
+        )
+        eval_cost = time.time() - eval_start
+        print(
+            f"🧪 [Warp评估] Epi 0/{max_episodes} | "
+            f"SR: {eval_success_rate*100:.2f}% ({eval_successes}/{eval_episodes}) | "
+            f"IK {eval_fail_reasons['ik_fail']} | 掉落 {eval_fail_reasons['drop_fail']} | "
+            f"逃逸 {eval_fail_reasons['runaway_fail']} | 超时 {eval_fail_reasons['timeout_fail']} | "
+            f"其他 {eval_fail_reasons['other_fail']} | Time: {eval_cost:.2f}s"
+        )
+        _write_eval_row(
+            save_dir,
+            {
+                "episode": 0,
+                "avg_success_rate": eval_success_rate,
+                "avg_success_rate_percent": eval_success_rate * 100.0,
+                "success_rate": eval_success_rate,
+                "successes": eval_successes,
+                "total_episodes": eval_episodes,
+                "ik_fail": eval_fail_reasons["ik_fail"],
+                "drop_fail": eval_fail_reasons["drop_fail"],
+                "runaway_fail": eval_fail_reasons["runaway_fail"],
+                "timeout_fail": eval_fail_reasons["timeout_fail"],
+                "other_fail": eval_fail_reasons["other_fail"],
+                "time_sec": eval_cost,
+            },
+        )
+        if eval_success_rate >= max(best_eval_success_rate, eval_min_success_rate):
+            best_eval_success_rate = eval_success_rate
+            ppo.save_net(save_dir, name="_best_eval")
+            print(
+                f"🌟 [模型保存] Warp 评估成功率刷新为 "
+                f"{eval_success_rate*100:.2f}%，已保存至 actor_best_eval.pth"
+            )
 
     for episode in range(1, max_episodes + 1):
         ppo.prep_rollout()

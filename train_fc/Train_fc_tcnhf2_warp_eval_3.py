@@ -121,7 +121,7 @@ config = {
     # 独立 Warp 环境评估：训练采样环境停在 episode 边界，评估时临时新建环境。
     'eval_enabled': True,
     'eval_freq': 10,
-    'eval_start_episode': 10,
+    'eval_start_episode': 0,
     'eval_episodes': 1000,
     'eval_num_envs': 1000,
     'eval_step_max': 1500,
