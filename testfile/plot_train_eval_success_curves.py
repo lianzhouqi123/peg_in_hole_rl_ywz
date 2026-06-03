@@ -13,6 +13,11 @@ OUTPUT_ROOT = RESULT_ROOT / "eval_success_rate"
 DEDUPLICATE_EPISODES = True
 SAVE_FIG = True
 SHOW_MODE = "no_show"
+LABEL_FONT_SIZE = 11
+TICK_FONT_SIZE = 11
+LEGEND_FONT_SIZE = 11
+linewidth = 1.2
+markersize = 2
 
 CURVES = [
     {
@@ -100,8 +105,9 @@ def load_curve(csv_path, deduplicate_episodes=True):
 
 def plot_all_curves(curves, if_save=True, show_mode="no_show"):
     plt.rcParams["font.family"] = choose_serif_font()
+    plt.rcParams["font.size"] = TICK_FONT_SIZE
 
-    fig, ax = plt.subplots(figsize=(9.0, 5.2), dpi=180)
+    fig, ax = plt.subplots(figsize=(7.5, 4.0), dpi=600)
 
     plotted = []
     for curve in curves:
@@ -121,20 +127,21 @@ def plot_all_curves(curves, if_save=True, show_mode="no_show"):
             label=curve["label"],
             color=curve["color"],
             marker=curve["marker"],
-            markersize=4.0,
-            linewidth=2.0,
+            markersize=markersize,
+            linewidth=linewidth,
             zorder=curve.get("zorder", 2),
         )
 
     if not plotted:
         raise RuntimeError("No eval success curves were plotted.")
 
-    ax.set_xlabel("Training Episodes")
-    ax.set_ylabel("Evaluation Success Rate (%)")
-    # ax.set_title("Eval Success Rate During Training")
+    ax.set_xlabel("Training Episodes", fontsize=LABEL_FONT_SIZE)
+    ax.set_ylabel("Evaluation Success Rate (%)", fontsize=LABEL_FONT_SIZE)
+    # ax.set_title("Eval Success Rate During Training", fontsize=TITLE_FONT_SIZE)
     ax.set_ylim(0, 100)
+    ax.tick_params(axis="both", labelsize=TICK_FONT_SIZE)
     ax.grid(True, linestyle="--", alpha=0.35)
-    ax.legend(loc="lower right", frameon=True)
+    ax.legend(loc="lower right", frameon=True, fontsize=LEGEND_FONT_SIZE)
     fig.tight_layout()
 
     if if_save:
@@ -142,7 +149,7 @@ def plot_all_curves(curves, if_save=True, show_mode="no_show"):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         png_path = OUTPUT_ROOT / f"train_eval_success_curves_{timestamp}.png"
         pdf_path = OUTPUT_ROOT / f"train_eval_success_curves_{timestamp}.pdf"
-        fig.savefig(png_path, dpi=300)
+        fig.savefig(png_path, dpi=600)
         fig.savefig(pdf_path)
         print(f"Saved PNG: {png_path}")
         print(f"Saved PDF: {pdf_path}")
