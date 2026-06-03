@@ -66,7 +66,7 @@ def run_ppo_training(env, ppo, buffer, config):
     if_vise_base_rdm = config.get('if_vise_base_rdm')
     eval_enabled = config.get("eval_enabled", False)
     eval_freq = max(1, int(config.get("eval_freq", 20)))
-    eval_start_episode = max(1, int(config.get("eval_start_episode", eval_freq)))
+    eval_start_episode = max(0, int(config.get("eval_start_episode", eval_freq)))
 
     # MLP baseline 仍复用环境的历史缓存，但网络只看最后一个单帧观测。
     history_len = config['history_len']
@@ -102,6 +102,25 @@ def run_ppo_training(env, ppo, buffer, config):
     best_eval_success_rate = -1.0
     success_rate_history = []
     reset_counts_history = []
+
+    if eval_enabled and eval_env is not None and eval_start_episode == 0:
+        eval_success_rate, eval_min_success_rate = run_eval_and_log(
+            eval_env=eval_env,
+            eval_config=eval_config,
+            ppo=ppo,
+            config=config,
+            save_dir=save_dir,
+            episode=0,
+            max_episodes=max_episodes,
+            obs_builder=_build_eval_obs,
+        )
+        if eval_success_rate >= max(best_eval_success_rate, eval_min_success_rate):
+            best_eval_success_rate = eval_success_rate
+            ppo.save_net(save_dir, name="_best_eval")
+            print(
+                f"🌟 [模型保存] Warp 评估成功率刷新为 "
+                f"{eval_success_rate*100:.2f}%，已保存至 actor_best_eval.pth"
+            )
 
     for episode in range(1, max_episodes + 1):
         ppo.prep_rollout()

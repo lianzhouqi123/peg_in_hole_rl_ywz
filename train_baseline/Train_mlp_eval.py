@@ -84,8 +84,8 @@ config = {
     'success_rate_window': 20,  # 保存 best 模型时统计近多少个训练回合的成功率
 
     'eval_enabled': True,
-    'eval_freq': 20,
-    'eval_start_episode': 20,
+    'eval_freq': 10,
+    'eval_start_episode': 0,
     'eval_episodes': 512,
     'eval_num_envs': 512,
     'eval_step_max': 1500,
