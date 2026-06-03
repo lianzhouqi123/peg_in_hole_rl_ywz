@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib import font_manager
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -15,36 +16,50 @@ SHOW_MODE = "no_show"
 
 CURVES = [
     {
-        "label": "Main MS-TCN",
+        "label": "Ours",
         "path": RESULT_ROOT / "warp_train_fc" / "142_eval" / "eval_success.csv",
         "color": "#1f77b4",
         "marker": "o",
+        "zorder": 10,
     },
     {
-        "label": "MLP Single Frame",
+        "label": "Single Frame MLP",
         "path": RESULT_ROOT / "warp_train_baseline" / "mlp_single_frame_3_eval" / "eval_success.csv",
         "color": "#ff7f0e",
         "marker": "s",
+        "zorder": 2,
     },
     {
-        "label": "MLP History Obs",
+        "label": "8 Frames MLP",
         "path": RESULT_ROOT / "warp_train_baseline" / "mlp_his_obs_2_eval" / "eval_success.csv",
         "color": "#2ca02c",
         "marker": "^",
+        "zorder": 2,
     },
     {
-        "label": "Single-Scale TCN",
-        "path": RESULT_ROOT / "warp_train_baseline" / "single_scale_tcn_k3_2_eval" / "eval_success.csv",
-        "color": "#d62728",
-        "marker": "D",
-    },
-    {
-        "label": "Force TCN + Kin History",
+        "label": "Force Only",
         "path": RESULT_ROOT / "warp_train_baseline" / "tcn_force_only_2_eval" / "eval_success.csv",
         "color": "#9467bd",
         "marker": "v",
+        "zorder": 2,
+    },
+    {
+        "label": "Single Scale",
+        "path": RESULT_ROOT / "warp_train_baseline" / "single_scale_tcn_k3_2_eval" / "eval_success.csv",
+        "color": "#d62728",
+        "marker": "D",
+        "zorder": 2,
     },
 ]
+
+
+def choose_serif_font():
+    preferred_fonts = ["Times New Roman", "Nimbus Roman", "Liberation Serif"]
+    available_fonts = {font.name for font in font_manager.fontManager.ttflist}
+    for font_name in preferred_fonts:
+        if font_name in available_fonts:
+            return font_name
+    return "serif"
 
 
 def _parse_success_rate(row):
@@ -84,6 +99,8 @@ def load_curve(csv_path, deduplicate_episodes=True):
 
 
 def plot_all_curves(curves, if_save=True, show_mode="no_show"):
+    plt.rcParams["font.family"] = choose_serif_font()
+
     fig, ax = plt.subplots(figsize=(9.0, 5.2), dpi=180)
 
     plotted = []
@@ -106,14 +123,15 @@ def plot_all_curves(curves, if_save=True, show_mode="no_show"):
             marker=curve["marker"],
             markersize=4.0,
             linewidth=2.0,
+            zorder=curve.get("zorder", 2),
         )
 
     if not plotted:
         raise RuntimeError("No eval success curves were plotted.")
 
-    ax.set_xlabel("Training Episode")
-    ax.set_ylabel("Eval Success Rate (%)")
-    ax.set_title("Eval Success Rate During Training")
+    ax.set_xlabel("Training Episodes")
+    ax.set_ylabel("Evaluation Success Rate (%)")
+    # ax.set_title("Eval Success Rate During Training")
     ax.set_ylim(0, 100)
     ax.grid(True, linestyle="--", alpha=0.35)
     ax.legend(loc="lower right", frameon=True)
