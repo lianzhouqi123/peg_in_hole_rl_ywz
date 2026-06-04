@@ -135,7 +135,7 @@ def plot_all_curves(curves, if_save=True, show_mode="no_show"):
     if not plotted:
         raise RuntimeError("No eval success curves were plotted.")
 
-    ax.set_xlabel("Training Episodes", fontsize=LABEL_FONT_SIZE)
+    ax.set_xlabel("Training Iterations", fontsize=LABEL_FONT_SIZE)
     ax.set_ylabel("Evaluation Success Rate (%)", fontsize=LABEL_FONT_SIZE)
     # ax.set_title("Eval Success Rate During Training", fontsize=TITLE_FONT_SIZE)
     ax.set_ylim(0, 100)
